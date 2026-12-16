@@ -44,11 +44,11 @@ Codex 把验证码有效期改为 5 分钟，留下了一个问题：第 300 秒
 | 让 Agent 查阅项目历史 | 为支持 MCP 的客户端配置 Memory Hub 本地服务。客户端无需提供可采集的日志就能检索已授权的记录。 |
 | 把任务交给另一个 Agent | 单独配置执行器和项目权限。任务执行与审查仍处于实验阶段。 |
 
-## 下载 v0.7.0
+## 下载 v0.7.1
 
-[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-v0.7.0-Linux-amd64.deb)
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-v0.7.1-Linux-amd64.deb)
 
-安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.0)。Linux 包在 Ubuntu 24.04 上验证。
+安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.1)。Linux 包在 Ubuntu 24.04 上验证。
 
 ## 接入自己的项目
 

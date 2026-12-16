@@ -5,6 +5,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 
 root = Path(SPECPATH).resolve().parents[1]
 datas = [
+    (str(root / 'packaging/windows/memory-hub.ico'), 'icons'),
     (str(root / 'src/memory_hub/web_dist'), 'memory_hub/web_dist'),
     *collect_data_files('jieba'),
     *collect_data_files('webview'),

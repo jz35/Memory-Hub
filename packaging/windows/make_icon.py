@@ -4,4 +4,4 @@ from memory_hub.desktop.app import icon_image
 
 if __name__ == '__main__':
     target = Path(__file__).with_name('memory-hub.ico')
-    icon_image().save(target, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64)])
+    icon_image(256).save(target, sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)])

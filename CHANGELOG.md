@@ -2,6 +2,11 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
+## [0.7.1](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.1) · 2026-12-16
+
+- Use the folded M for the Windows executable, shortcuts and tray, both macOS builds and the Linux launcher. Windows now includes icons up to 256 px.
+- Windows 程序、快捷方式和托盘、两个架构的 macOS 应用及 Linux 启动器统一使用折页 M 图标。Windows 图标最高支持 256 像素。
+
 ## [0.7.0](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.0) · 2026-12-16
 
 - Project-level chats, handoffs and task boards, English and Chinese settings, and per-source controls for custom agents.

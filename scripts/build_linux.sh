@@ -46,12 +46,23 @@ exec /usr/bin/python3 -P -m memory_hub "$@"
 EOF
 chmod 755 "$stage/usr/bin/memory-hub-desktop" "$stage/usr/bin/memory-hub"
 
+PYTHONPATH="$app" "$build/venv/bin/python" -P - "$stage" <<'PY'
+import sys
+from pathlib import Path
+from memory_hub.desktop.app import icon_image
+
+for size in (16, 24, 32, 48, 64, 128, 256, 512):
+    directory = Path(sys.argv[1]) / f'usr/share/icons/hicolor/{size}x{size}/apps'
+    directory.mkdir(parents=True, exist_ok=True)
+    icon_image(size).save(directory / 'memory-hub.png')
+PY
+
 cat > "$stage/usr/share/applications/memory-hub.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Memory Hub
 Exec=memory-hub-desktop
-Icon=applications-development
+Icon=memory-hub
 Terminal=false
 Categories=Development;Utility;
 EOF

@@ -56,17 +56,42 @@ def configure_logging(directory):
 
 
 def icon_image(size=64):
+    """Render the folded M from Brand.tsx on a light tile for both desktop themes."""
     from PIL import Image, ImageDraw
-    image = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+
+    canvas = size * 4
+    image = Image.new("RGBA", (canvas, canvas))
     draw = ImageDraw.Draw(image)
-    scale = size / 64
-    draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=14 * scale, fill='#173e35')
-    for y in (38, 28, 18):
-        draw.line([(x * scale, yy * scale) for x, yy in [(13, y + 8), (32, y + 17), (51, y + 8)]],
-                  fill='#edf0df', width=max(1, round(3 * scale)))
-    draw.line([(x * scale, y * scale) for x, y in [(13, 26), (32, 17), (51, 26)]],
-              fill='#edf0df', width=max(1, round(3 * scale)))
-    return image
+    draw.rounded_rectangle((0, 0, canvas - 1, canvas - 1), radius=canvas * 0.22, fill="#fafafa")
+    ink = "#191919"
+
+    def point(x, y):
+        return (round((x + 0.5) * canvas / 36), round((y + 1) * canvas / 36))
+
+    outline = [point(4, 25), point(4, 9)]
+
+    def curve(cx, cy, x, y):
+        # Quadratic corners use the same control points as the SVG wordmark.
+        start, control, end = outline[-1], point(cx, cy), point(x, y)
+        for step in range(1, 25):
+            t = step / 24
+            outline.append(tuple(round((1 - t)**2 * a + 2 * (1 - t) * t * b + t * t * c)
+                                 for a, b, c in zip(start, control, end, strict=True)))
+
+    curve(4, 4, 9, 4)
+    outline.extend([point(20, 4), point(20, 13)])
+    curve(20, 15, 22, 15)
+    outline.extend([point(31, 15), point(31, 25)])
+    curve(31, 30, 26, 30)
+    outline.extend([point(22, 30), point(22, 21)])
+    curve(22, 20, 21, 21)
+    outline.extend([point(17.5, 24.5), point(14, 21)])
+    curve(13, 20, 13, 21)
+    outline.extend([point(13, 30), point(9, 30)])
+    curve(4, 30, 4, 25)
+    draw.polygon(outline, fill=ink)
+    draw.polygon([point(22, 4), point(31, 13), point(26, 13)], fill=ink)
+    return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def require_webview2(webview):

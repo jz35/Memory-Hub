@@ -2,7 +2,7 @@ name: Windows desktop
 
 on:
   push:
-    branches: ['codex/v070-p6-platform-verification']
+    branches: ['codex/v070-p6-platform-verification', 'codex/v071-icons']
     tags: ['v*']
   workflow_dispatch:
 
@@ -66,6 +66,9 @@ jobs:
           $Shell = New-Object -ComObject Shell.Application
           foreach ($Folder in @($Desktop, $Menu)) {
             $Shortcut = $Shell.NameSpace($Folder).ParseName('Memory Hub.lnk').GetLink
+            $IconPath = ''
+            if ($Shortcut.GetIconLocation([ref]$IconPath) -ne 0) { throw 'Unexpected icon index' }
+            if ($IconPath -ne (Join-Path $Install '_internal/icons/memory-hub.ico')) { throw 'Wrong icon path' }
             if ($Shortcut.Path -ne (Join-Path $Install 'MemoryHub.exe')) { throw 'Wrong shortcut target' }
             if ($Shortcut.Arguments -ne ('--data-dir "{0}"' -f $Data)) { throw 'Wrong shortcut arguments' }
           }

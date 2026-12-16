@@ -2,7 +2,7 @@ name: macOS desktop
 
 on:
   push:
-    branches: ['codex/v070-p6-platform-verification']
+    branches: ['codex/v070-p6-platform-verification', 'codex/v071-icons']
     tags: ['v*']
   workflow_dispatch:
 

@@ -136,6 +136,8 @@ public static class MemoryHubShellLink {
         var link = (IShellLinkW)new ShellLink();
         try {
             link.SetPath(target);
+            var icon = System.IO.Path.Combine(directory, "_internal", "icons", "memory-hub.ico");
+            if (System.IO.File.Exists(icon)) link.SetIconLocation(icon, 0);
             link.SetArguments(args);
             link.SetWorkingDirectory(directory);
             link.SetDescription("Memory Hub - local cross-tool memory");
