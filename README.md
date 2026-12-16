@@ -1,19 +1,19 @@
-<div align="center">
-
-<img src="docs/assets/social-preview-070.png" width="100%" alt="Memory Hub — One project. Many agents.">
+# Memory Hub
 
 **Local-first project memory for teams of AI agents.**
 
-Give your coding agents a shared project history. Trace decisions to their sources and hand work from one agent to the next.
+[**▶ Try the live demo**](https://jz35.github.io/Memory-Hub/demo.html)　·　[Downloads](https://jz35.github.io/Memory-Hub/#downloads)　·　[Full resolution](docs/assets/workspace-070.png)　·　[简体中文](README.zh-CN.md)
+
+[![Project workspace preview](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
+
+**Try it** · Click the preview, search for `验证码` (verification code), then open the task board to see who picked up the boundary tests. Synthetic data, no login required.
 
 [![MIT](https://img.shields.io/badge/license-MIT-13795b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-local%20server-6554c0)](docs/README.md)
 [![CI](https://github.com/jz35/Memory-Hub/actions/workflows/ci.yml/badge.svg)](https://github.com/jz35/Memory-Hub/actions/workflows/ci.yml)
 
-**English** · [简体中文](README.zh-CN.md)　·　[**Live demo**](https://jz35.github.io/Memory-Hub/)　·　[Try the demo](#demo)　·　[Docs](docs/README.md)　·　[Contribute](CONTRIBUTING.md)
-
-</div>
+[Local demo](#demo) · [Docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
 ## Was it five minutes or ten?
 
@@ -27,22 +27,7 @@ Memory Hub indexes conversations by project on your machine. Open the original m
 | 🤝 Switch agents | Leave a handoff with relevant files, open questions and next steps. Track who picked it up. |
 | 💻 Switch devices | Pair devices through an optional sync server and select projects individually. |
 
-## v0.7.0 development preview
-
-[![Project workspace preview](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
-
 Open a project to browse chats, handoffs and its task board. Use the project's `···` menu to connect tools. Change language and appearance in Settings.
-
-This development preview uses synthetic data. Cross-platform validation is pending. See [Releases](https://github.com/jz35/Memory-Hub/releases) for published builds.
-
-[Open interactive demo](https://jz35.github.io/Memory-Hub/demo.html) · [View full resolution](docs/assets/workspace-070.png)
-
-<details>
-<summary>Watch the animated tour</summary>
-
-![v0.7.0 preview of chats, handoffs, the task board and settings](docs/assets/workspace-070.gif)
-
-</details>
 
 ## Connect your agents
 

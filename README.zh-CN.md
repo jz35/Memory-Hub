@@ -1,19 +1,19 @@
-<div align="center">
-
-<img src="docs/assets/social-preview-070.png" width="100%" alt="Memory Hub — One project. Many agents.">
+# Memory Hub
 
 **为多 Agent 协作提供本地优先的项目记忆。**
 
-让不同的编程 Agent 共享项目上下文，追溯决策原文，接续彼此的工作。
+[**▶ 立即体验**](https://jz35.github.io/Memory-Hub/demo.html)　·　[下载安装包](https://jz35.github.io/Memory-Hub/#downloads)　·　[高清原图](docs/assets/workspace-070.png)　·　[English](README.md)
+
+[![项目工作区高清预览](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
+
+**试一试**　点击上图，搜索「验证码」，再打开协作看板，看看谁接手了边界测试。演示使用合成数据，无需登录。
 
 [![MIT](https://img.shields.io/badge/license-MIT-13795b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-local%20server-6554c0)](docs/README.md)
 [![CI](https://github.com/jz35/Memory-Hub/actions/workflows/ci.yml/badge.svg)](https://github.com/jz35/Memory-Hub/actions/workflows/ci.yml)
 
-[English](README.md) · **简体中文**　·　[**在线体验**](https://jz35.github.io/Memory-Hub/)　·　[体验演示](#demo)　·　[文档](docs/README.md)　·　[参与贡献](CONTRIBUTING.md)
-
-</div>
+[本地演示](#demo) · [文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
 ## 验证码到底是 5 分钟，还是 10 分钟？
 
@@ -27,22 +27,7 @@ Memory Hub 在本机按项目整理各个助手的对话。打开原文，就能
 | 🤝 切换助手 | 交接相关文件、待确认问题和下一步操作，查看接手状态。 |
 | 💻 切换设备 | 通过可选的同步服务配对设备，逐个选择要同步的项目。 |
 
-## v0.7.0 开发预览
-
-[![项目工作区高清预览](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
-
 在项目里查看对话、交接和协作看板。通过项目旁的 `···` 管理工具接入，在设置里切换中英文和主题。
-
-演示来自开发版，使用合成数据。跨平台验收尚未完成，已发布版本请以 [Releases](https://github.com/jz35/Memory-Hub/releases) 为准。
-
-[打开交互演示](https://jz35.github.io/Memory-Hub/demo.html) · [查看高清原图](docs/assets/workspace-070.png)
-
-<details>
-<summary>观看操作动图</summary>
-
-![v0.7.0 项目对话、交接、协作看板和设置演示](docs/assets/workspace-070.gif)
-
-</details>
 
 ## 如何接入你的 Agent
 
