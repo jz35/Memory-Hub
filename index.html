@@ -1,18 +1,18 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Memory Hub · One project. Many agents.</title>
-<meta name="description" content="Search Codex, Claude Code and Cursor conversations together. Try Memory Hub in your browser with synthetic data.">
+<meta name="description" content="Search project history across coding agents. Try Memory Hub in your browser with synthetic data.">
 <meta property="og:image" content="https://jz35.github.io/Memory-Hub/social-preview-070.png">
 <style>
 *{box-sizing:border-box}body{margin:auto;width:min(1100px,92%);font:16px/1.6 system-ui;color:#202124;background:#fafafa}nav,footer{display:flex;align-items:center;gap:24px;padding:23px 0}b{margin-right:auto}a,button{color:inherit;font:inherit;text-decoration:none;cursor:pointer;border:0;background:none}a:hover,button:hover{text-decoration:underline}main{text-align:center;margin-top:7vh}small{letter-spacing:.12em;color:#737780}h1{font-size:clamp(36px,6vw,76px);letter-spacing:-.05em;line-height:1.1;margin:18px auto}p{max-width:610px;margin:24px auto;color:#65676d}main>a{display:inline-block;background:#202124;color:white;padding:12px 24px;border-radius:12px;font-weight:600}img{display:block;width:100%;margin:50px auto 0;border-radius:15px;box-shadow:0 18px 55px #0001;border:1px solid #8883}footer{font-size:14px;justify-content:center}@media(prefers-color-scheme:dark){body{background:#171717;color:#eee}p,small{color:#bbb}main>a{background:white;color:#181818}}
 </style>
 <nav><b>Memory Hub</b><button id="lang">中文</button><a href="https://github.com/jz35/Memory-Hub">GitHub ↗</a></nav>
 <main><small>V0.7.0 · PREVIEW</small><h1>One project. Many agents.</h1>
-<p>Did the team settle on five minutes or ten? Follow a decision across Codex, Claude Code and Cursor. Explore synthetic chats without installing anything or connecting an account.</p>
+<p>Did the team settle on five minutes or ten? Follow a decision across multiple coding agents. Explore synthetic chats without installing anything or connecting an account.</p>
 <a href="demo.html">Explore the workspace →</a>
 <img src="workspace-070.png" alt="Memory Hub project conversations"></main>
 <footer><a href="LICENSE">MIT</a><a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></footer>
 <script>
-const button=document.querySelector('button'),els=[button,document.querySelector('h1'),document.querySelector('p'),document.querySelector('main a')],en=els.map(e=>e.textContent),zh=['English','一个项目，多个 Agent。','验证码有效期最终定了五分钟，还是十分钟？在 Codex、Claude Code 和 Cursor 的对话里追溯这次决定。演示使用合成数据，无需安装或登录。','体验工作区 →'];
+const button=document.querySelector('button'),els=[button,document.querySelector('h1'),document.querySelector('p'),document.querySelector('main a')],en=els.map(e=>e.textContent),zh=['English','一个项目，多个 Agent。','验证码有效期最终定了五分钟，还是十分钟？在多个编程 Agent 的对话里追溯这次决定。演示使用合成数据，无需安装或登录。','体验工作区 →'];
 function render(c){document.documentElement.lang=c?'zh-CN':'en';els.forEach((e,i)=>e.textContent=(c?zh:en)[i])}
 button.onclick=()=>render(document.documentElement.lang==='en');render(navigator.language.startsWith('zh'))
 </script></html>
