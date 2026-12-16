@@ -1,0 +1,50 @@
+name: Publish verified v0.7.0 packages
+on:
+  push:
+    branches: ['release/v0.7.0']
+    paths: ['.github/workflows/publish-v070.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check all four source runs and verify each installer before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=jz35/Memory-Hub
+          sha=d7d48a3a13ec66570ac18a87d751b3a6891bc8ac
+          branch=codex/v070-p6-platform-verification
+          mkdir -p packages
+          for id in 49702355237 49702355226 49702355244 49702355284; do
+            for i in {1..160}; do
+              run=$(gh api "repos/$repo/actions/runs/$id")
+              jq -e --arg rev "$sha" --arg ref "$branch" '.head_sha==$rev and .head_branch==$ref and .event=="push"' <<< "$run" >/dev/null
+              if [[ $(jq -r .status <<< "$run") == completed ]]; then break; fi
+              sleep 30
+            done
+            jq -e '.conclusion=="success"' <<< "$run" >/dev/null || { echo "Run $id not successful"; exit 1; }
+          done
+          gh run download 49702355237 -R "$repo" -n MemoryHub-Windows-x64 -D windows
+          gh run download 49702355284 -R "$repo" -n MemoryHub-macOS-arm64 -D arm
+          gh run download 49702355284 -R "$repo" -n MemoryHub-macOS-x86_64 -D intel
+          gh run download 49702355226 -R "$repo" -n linux-amd64 -D linux
+          for file in MemoryHub-Windows-x64.zip MemoryHub-macOS-arm64.zip MemoryHub-macOS-x86_64.zip MemoryHub-v0.7.0-Linux-amd64.deb; do
+            src=$(find windows arm intel linux -type f -name "$file")
+            test -s "$src"
+            test "$(awk 'NR==1{print $1}' "$src.sha256")" = "$(sha256sum "$src" | cut -d ' ' -f1)"
+            cp "$src" packages/
+            (cd packages && sha256sum "$file" > "$file.sha256")
+          done
+          gh release create v0.7.0 -R "$repo" --target "$sha" --title 'Memory Hub v0.7.0' --notes 'Local-first memory across coding agents. Project conversations, handoffs, collaboration boards and bilingual settings. Task execution is experimental.
+          
+          [Interactive demo](https://jz35.github.io/Memory-Hub/demo.html) · [Downloads](https://jz35.github.io/Memory-Hub/#downloads)
+          
+          Windows x64: extract the complete ZIP and run Install.cmd. macOS: choose arm64 for Apple Silicon or x86_64 for Intel. Linux: Debian/Ubuntu amd64. Verify the matching SHA-256 before installation. These builds do not claim publisher signing or Apple notarization.
+          
+          多 Agent 项目记忆，支持项目对话、交接、协作看板和中英文设置。任务执行为实验功能。请按系统和 CPU 架构选择安装包，并核对对应的 SHA-256。' packages/*
