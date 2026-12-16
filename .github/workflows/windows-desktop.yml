@@ -63,10 +63,10 @@ jobs:
           $Desktop = Join-Path $env:RUNNER_TEMP 'Memory Hub test/Desktop'
           $Menu = Join-Path $env:RUNNER_TEMP 'Memory Hub test/Menu'
           ./scripts/install_windows.ps1 -InstallDir $Install -DataDir $Data -DesktopDir $Desktop -StartMenuDir $Menu -NoLaunch
-          $Shell = New-Object -ComObject WScript.Shell
+          $Shell = New-Object -ComObject Shell.Application
           foreach ($Folder in @($Desktop, $Menu)) {
-            $Shortcut = $Shell.CreateShortcut((Join-Path $Folder 'Memory Hub.lnk'))
-            if ($Shortcut.TargetPath -ne (Join-Path $Install 'MemoryHub.exe')) { throw 'Wrong shortcut target' }
+            $Shortcut = $Shell.NameSpace($Folder).ParseName('Memory Hub.lnk').GetLink
+            if ($Shortcut.Path -ne (Join-Path $Install 'MemoryHub.exe')) { throw 'Wrong shortcut target' }
             if ($Shortcut.Arguments -ne ('--data-dir "{0}"' -f $Data)) { throw 'Wrong shortcut arguments' }
           }
           if (Test-Path -LiteralPath $Data) { throw 'Installer unexpectedly changed memory data' }

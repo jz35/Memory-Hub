@@ -77,10 +77,10 @@ public static class MemoryHubInstallerArgs {
     $Install = Join-Path $Root 'App with spaces/客户端'
     $TrailingData = $Data + '\'
     & $Installer -PackagePath $Package -InstallDir $Install -DataDir $TrailingData -DesktopDir $Desktop -StartMenuDir $Menu -NoLaunch
-    $Shell = New-Object -ComObject WScript.Shell
+    $Shell = New-Object -ComObject Shell.Application
     foreach ($Folder in @($Desktop, $Menu)) {
-        $Shortcut = $Shell.CreateShortcut((Join-Path $Folder 'Memory Hub.lnk'))
-        Assert-True ($Shortcut.TargetPath -eq (Join-Path $Install 'MemoryHub.exe')) 'Wrong shortcut target'
+        $Shortcut = $Shell.NameSpace($Folder).ParseName('Memory Hub.lnk').GetLink
+        Assert-True ($Shortcut.Path -eq (Join-Path $Install 'MemoryHub.exe')) 'Wrong shortcut target'
         $Parsed = [MemoryHubInstallerArgs]::Parse('ignored.exe ' + $Shortcut.Arguments)
         Assert-True ($Parsed.Count -eq 3 -and $Parsed[1] -eq '--data-dir' -and $Parsed[2] -eq ([IO.Path]::GetFullPath($TrailingData))) 'Shortcut corrupted trailing-backslash data path'
     }
