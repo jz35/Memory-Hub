@@ -50,5 +50,5 @@ function downloads(){
 }
 pick.onchange=downloads;
 Promise.resolve().then(()=>fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100',{credentials:'omit',signal:AbortSignal.timeout(9000)})).then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{const available=rows.filter(r=>!r.draft&&r.assets.some(a=>platforms.some(p=>p[1].test(a.name))));if(available.length) releases=available;phase='ready';downloads()}).catch(()=>{phase='error';downloads()});
-button.onclick=()=>render(document.documentElement.lang==='en');render(navigator.language.startsWith('zh'))
+button.onclick=()=>render(document.documentElement.lang==='en');render(false)
 </script></html>
