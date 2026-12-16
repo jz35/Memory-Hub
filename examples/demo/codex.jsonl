@@ -1,3 +1,3 @@
 {"type":"session_meta","payload":{"id":"demo-codex"}}
-{"timestamp":"2026-10-21T01:00:00Z","type":"response_item","payload":{"id":"demo-request-1","type":"message","role":"user","content":[{"type":"input_text","text":"演示数据：登录功能的验证码有效期先设为10分钟。"}]}}
-{"timestamp":"2026-10-21T01:01:00Z","type":"response_item","payload":{"id":"demo-request-2","type":"message","role":"user","content":[{"type":"input_text","text":"演示数据：登录功能的验证码改成5分钟，先不要上线。"}]}}
+{"timestamp":"2026-10-21T01:00:00Z","type":"response_item","payload":{"id":"demo-request-1","type":"message","role":"user","content":[{"type":"input_text","text":"Set the verification code lifetime to 10 minutes."}]}}
+{"timestamp":"2026-10-21T01:01:00Z","type":"response_item","payload":{"id":"demo-request-2","type":"message","role":"user","content":[{"type":"input_text","text":"Change the verification code lifetime to 5 minutes. Hold the rollout."}]}}

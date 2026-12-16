@@ -1,3 +1,3 @@
-{"role":"user","message":{"content":[{"type":"text","text":"演示数据：继续登录功能，按验证码5分钟的最新要求编码。"}]}}
-{"role":"assistant","message":{"content":[{"type":"text","text":"演示数据：代码已修改；尚未运行测试，不能确认需求已完成。"}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"Implement the latest requirement for a five-minute verification code."}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"I updated the code. Tests have not run yet, so the change is unverified."}]}}
 {"type":"turn_ended","status":"completed"}

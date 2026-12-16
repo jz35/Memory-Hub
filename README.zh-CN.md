@@ -1,12 +1,14 @@
-# Memory Hub
+<p align="center"><img src="docs/assets/memory-hub.png" width="310" alt="Memory Hub"></p>
 
-**为多 Agent 协作提供本地优先的项目记忆。**
+**让不同的编程 Agent 接着上次的进度工作。项目记忆保存在本机。**
 
 [**▶ 立即体验**](https://jz35.github.io/Memory-Hub/demo.html)　·　[下载安装包](https://jz35.github.io/Memory-Hub/#downloads)　·　[高清原图](docs/assets/workspace-070.png)　·　[English](README.md)
 
-[![项目工作区高清预览](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
+[![搜索、交接、验证和审查演示](docs/assets/memory-hub-tour.gif)](https://jz35.github.io/Memory-Hub/demo.html)
 
-**试一试**　点击上图，搜索「验证码」，再打开协作看板，看看谁接手了边界测试。演示使用合成数据，无需登录。
+**试一试**　点击上图，搜索 `verification code`，查看有效期为什么从 10 分钟改成 5 分钟。打开 **Handoffs**，找出谁接手了第 300 秒的边界测试。
+
+[查看交接](docs/assets/handoffs.png) · [查看协作看板](docs/assets/board.png) · 合成数据，无需登录。
 
 [![MIT](https://img.shields.io/badge/license-MIT-13795b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
@@ -15,11 +17,13 @@
 
 [本地演示](#demo) · [文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
-## 验证码到底是 5 分钟，还是 10 分钟？
+## 一次交接，三个 Agent
 
-你和一个 Agent 把验证码有效期从 10 分钟改成 5 分钟，要求先别上线。另一个 Agent 改好了代码。现在你想知道，谁跑过测试？
+![三个机器人共享同一张项目记忆卡片](docs/assets/shared-memory.png)
 
-Memory Hub 在本机按项目整理各个助手的对话。打开原文，就能核对**需求改了什么、谁提出的、还有哪些结果没验证**。支持模型上下文协议（MCP）的助手也能检索同一批记录。
+Codex 把验证码有效期改为 5 分钟，留下了一个问题：第 300 秒还能通过验证吗？Cursor 补测了第 299、300、301 秒，确认从第 300 秒起拒绝验证。Claude Code 在审查时又发现，两个并发请求可能会重复使用同一个验证码。
+
+在 Memory Hub 里，你能打开每一步的原始对话，核对哪些测试已经通过、哪些问题还需要解决。
 
 | 你想做什么 | Memory Hub 怎么帮你 |
 | --- | --- |
@@ -76,7 +80,7 @@ memory-hub --data-dir .memory-hub-demo serve
 memory-hub --data-dir .memory-hub-demo open
 ```
 
-搜索 **验证码**。Codex 原文把有效期从 10 分钟改为 5 分钟，Cursor 的回复明确写着**尚未运行测试**。再次体验时直接复用该目录，运行 `serve` 和 `open`。
+搜索 **verification code**。Codex 原文把有效期从 10 分钟改为 5 分钟，Cursor 的回复明确写着**尚未运行测试**。再次体验时直接复用该目录，运行 `serve` 和 `open`。
 
 ## 工作方式
 
@@ -96,5 +100,3 @@ flowchart TD
 ## 社区
 
 [贡献指南](CONTRIBUTING.md) · [报告缺陷](https://github.com/jz35/Memory-Hub/issues/new/choose) · [安全报告](SECURITY.md) · [第三方许可](THIRD_PARTY.md) · [MIT](LICENSE)
-
-会话采集与检索设计受到 [Memento](https://github.com/ddong8/memento/tree/d73fcc7b7ecce36c19e5d2d5268b5d3853f8bbb2) 的启发。

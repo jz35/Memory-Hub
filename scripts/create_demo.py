@@ -17,8 +17,8 @@ if root.exists():
 config = HubConfig.initialize(root)
 with InstanceLock(root):
     store = HubStore(config.db_path)
-    pid = store.create_project("Memory Hub 演示", [])
-    store.create_topic(pid, "登录功能", ["验证码"])
+    pid = store.create_project("Memory Hub Demo", [])
+    store.create_topic(pid, "Sign-in", ["verification code"])
     store.close()
     examples = Path(__file__).resolve().parents[1] / "examples/demo"
     config.sources = [Source(tool, str(examples / (tool + ".jsonl")), pid) for tool in ("codex", "cursor")]

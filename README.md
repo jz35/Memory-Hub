@@ -1,12 +1,14 @@
-# Memory Hub
+<p align="center"><img src="docs/assets/memory-hub.png" width="310" alt="Memory Hub"></p>
 
-**Local-first project memory for teams of AI agents.**
+**Shared project memory for coding agents, stored on your machine.**
 
 [**▶ Try the live demo**](https://jz35.github.io/Memory-Hub/demo.html)　·　[Downloads](https://jz35.github.io/Memory-Hub/#downloads)　·　[Full resolution](docs/assets/workspace-070.png)　·　[简体中文](README.zh-CN.md)
 
-[![Project workspace preview](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
+[![Search, hand off, verify and review](docs/assets/memory-hub-tour.gif)](https://jz35.github.io/Memory-Hub/demo.html)
 
-**Try it** · Click the preview, search for `验证码` (verification code), then open the task board to see who picked up the boundary tests. Synthetic data, no login required.
+**Try it** · Search for `verification code` to trace the change from ten minutes to five. Open **Handoffs** to see who picked up the test at exactly 300 seconds.
+
+[View handoff](docs/assets/handoffs.png) · [View task board](docs/assets/board.png) · Synthetic data. No login required.
 
 [![MIT](https://img.shields.io/badge/license-MIT-13795b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
@@ -15,11 +17,13 @@
 
 [Local demo](#demo) · [Docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
-## Was it five minutes or ten?
+## One handoff, three agents
 
-You shortened the verification code lifetime from ten minutes to five with one agent. Another changed the code. The rollout is on hold. Did anyone run the tests?
+![Three robots share a project memory card](docs/assets/shared-memory.png)
 
-Memory Hub indexes conversations by project on your machine. Open the original messages to see **what changed, who asked for it, and what still needs verification**. A compatible agent can retrieve those same sources through the Model Context Protocol (MCP).
+Codex changed the expiry to five minutes but left one question open. Would a code still work at exactly 300 seconds? Cursor tested 299, 300 and 301 seconds. Only the first passed verification. During review, Claude Code flagged a separate risk. Two simultaneous requests could reuse the same code.
+
+Open the original messages in Memory Hub to check what each agent verified and what still needs work.
 
 | When you want to… | Use Memory Hub to… |
 | --- | --- |
@@ -76,7 +80,7 @@ In a second terminal, activate the same environment from the repository root and
 memory-hub --data-dir .memory-hub-demo open
 ```
 
-Search for **验证码**. The Codex source changes the expiry from ten to five minutes. The Cursor reply says the tests have **not run**. To revisit the demo, reuse the directory with `serve` and `open`.
+Search for **verification code**. The Codex source changes the expiry from ten to five minutes. The Cursor reply says the tests have **not run**. To revisit the demo, reuse the directory with `serve` and `open`.
 
 ## How it works
 
@@ -96,5 +100,3 @@ Automatic discovery depends on the client version and log format. See the [chang
 ## Community
 
 [Contributing](CONTRIBUTING.md) · [Report a bug](https://github.com/jz35/Memory-Hub/issues/new/choose) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md) · [MIT](LICENSE)
-
-Conversation collection and retrieval were inspired by [Memento](https://github.com/ddong8/memento/tree/d73fcc7b7ecce36c19e5d2d5268b5d3853f8bbb2).
