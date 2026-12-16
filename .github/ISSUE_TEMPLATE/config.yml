@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Security · 安全问题"
+    url: https://github.com/jz35/Memory-Hub/security/policy
+    about: "Read the private reporting instructions before sharing details. 请先阅读私密报告说明。"

@@ -1,0 +1,164 @@
+import {t} from '../../i18n';
+import {useState, type FormEvent, type ReactNode} from 'react';
+import {api} from '../../api/client';
+import {sessionToolLabels, type AutoOnboardingState, type BuiltInAgent, type CursorCandidate, type HubState, type Installation, type Preview, type Project} from '../../api/types';
+import {Icon} from '../../components/Icon';
+import {SourceDiagnostics} from '../../components/SourceDiagnostics';
+import {AgentSourceImport} from './AgentSourceImport';
+
+const builtInAgents: BuiltInAgent[] = ['codex', 'cursor', 'claude'];
+const detectionLabels = {
+  enabled: t("发现已开启，等待新会话", "Discovery on, waiting for chats"), paused: t("发现已暂停", "Discovery paused"), not_found: t("未找到来源", "No source found"),
+  needs_confirmation: t("需要确认来源", "Confirm source"), failed: t("检测失败", "Detection failed"),
+};
+
+type Props = {
+  hub: HubState;
+  selected: Project;
+  projectId: string;
+  busy: boolean;
+  cursorRoot: string;
+  setCursorRoot: (value: string) => void;
+  cursorChoices: CursorCandidate[];
+  date: (value: string) => string;
+  run: (action: () => Promise<void>, message?: string) => Promise<void>;
+  apiPost: (path: string, body: unknown) => Promise<unknown>;
+  installationRow: (installation: Installation) => ReactNode;
+  renderPreview: (plan: Preview, clear: () => void) => ReactNode;
+  autoOnboarding?: AutoOnboardingState;
+  retryAutoOnboarding: (tool?: BuiltInAgent) => void;
+  refreshSources: () => Promise<void>;
+};
+
+export function ToolsPage({hub, selected, projectId, busy, cursorRoot, setCursorRoot, cursorChoices, date, run, apiPost,
+  installationRow, renderPreview, autoOnboarding, retryAutoOnboarding, refreshSources}: Props) {
+  const [chosenRoot, setChosenRoot] = useState('');
+  const [preview, setPreview] = useState<{root: string; plan: Preview} | null>(null);
+  const targetRoot = selected.paths.includes(chosenRoot) ? chosenRoot : selected.primary_path || '';
+  const projectSources = hub.discovery.filter(source => source.project_id === projectId);
+  const builtInSources = projectSources.filter(source => builtInAgents.some(tool => tool === source.tool));
+  const customSources = projectSources.filter(source => !builtInSources.includes(source));
+  const detectDisabled = busy || !selected.enabled || !selected.paths.length || autoOnboarding?.pending;
+  const loadProjectPreview = (tool: string) => void run(async () => {
+    setPreview(null);
+    const plan = await api<Preview>('integration', {operation: 'preview', project_id: projectId, tool, root: targetRoot});
+    setPreview({root: targetRoot, plan});
+  });
+  const submit = (event: FormEvent<HTMLFormElement>, tool: string) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const root = String(form.get('root'));
+    const pathKey = (path: string) => {
+      const normalized = path.replaceAll('\\', '/').replace(/\/+$/, '');
+      return /^[a-z]:\//i.test(normalized) || normalized.startsWith('//') ? normalized.toLowerCase() : normalized;
+    };
+    const registered = hub.discovery.find(item => item.project_id === projectId && item.tool === tool &&
+      pathKey(item.root) === pathKey(root));
+    const replacement = registered && hub.sources.some(item => item.source_id === 'discovery:' + registered.id &&
+      item.code === 'directory_replaced');
+    if (replacement && !window.confirm(t("来源目录已被替换。确认这是可信目录并重新登记？", "The source directory changed. Trust and register it again?"))) return;
+    void run(async () => {
+      await apiPost('discovery', {operation: 'register', project_id: projectId, tool, root,
+        include_history: form.get('history') === 'on', confirm_identity: Boolean(replacement)});
+    }, t("自动发现已开启", "Discovery enabled"));
+  };
+  return <section className="settings-page"><div className="section-title"><h2>{t("工具接入", "Tools")}</h2><p>{t("开启会话发现后，新会话会自动归入项目。", "Enable discovery to associate new chats automatically.")}</p></div>
+    <div className="settings-block">
+      <label>{t("项目接入目录", "Integration directory")}
+        <select value={targetRoot} disabled={busy || !selected.enabled || !selected.paths.length}
+          onChange={event => {setChosenRoot(event.target.value); setPreview(null);}}>
+          {!selected.paths.length && <option value="">{t("请先在项目设置中添加目录", "Add a folder in project settings first")}</option>}
+          {selected.paths.map(path => <option key={path} value={path}>
+            {path === selected.primary_path ? t("主目录 · ", "Primary · ") : ''}{path}
+          </option>)}
+        </select>
+      </label>
+      <div className="inline-actions">
+        <button className="button" disabled={detectDisabled} onClick={() => retryAutoOnboarding()}>{t("重新检测 Agent", "Detect agents again")}</button>
+        {autoOnboarding?.pending && <span role="status">{t("正在检测 Agent…", "Detecting agents…")}</span>}
+      </div>
+      {autoOnboarding?.error && <p role="alert" className="danger">{autoOnboarding.error}</p>}
+    </div>
+    <div className="tool-grid">
+      {builtInAgents.map(tool => {
+        const sourceRoot = tool === 'claude' ? hub.defaults.claude_root : hub.defaults.codex_root;
+        const detected = autoOnboarding?.sources.find(result => result.tool === tool);
+        const registered = projectSources.filter(source => source.tool === tool);
+        const unavailable = registered.some(source => source.enabled && hub.sources.some(issue =>
+          issue.source_id === `discovery:${source.id}` && ['directory_replaced', 'source_missing'].includes(issue.code || '')));
+        const status = unavailable ? detectionLabels.needs_confirmation
+          : registered.some(source => source.enabled && source.has_messages) ? t("已采集到会话", "Chats imported")
+          : registered.some(source => source.enabled) ? detectionLabels.enabled
+          : registered.length ? detectionLabels.paused : detected && detectionLabels[detected.status];
+        const retryable = detected && ['not_found', 'needs_confirmation', 'failed'].includes(detected.status);
+        return <div className="tool-panel" key={tool}>
+          <div className="tool-panel-title">
+            <span className={'tool-symbol ' + tool}><Icon name={tool === 'cursor' ? 'cursor' : 'terminal'}/></span>
+            <div><h3>{sessionToolLabels[tool]}</h3><p>{tool === 'claude' ? t("本机会话采集", "Local chat capture") : t("自动采集 · 只读召回", "Auto-capture · Read-only recall")}</p></div>
+          </div>
+          {status && <div className="inline-actions"><span>{status}</span>
+            {retryable && <button type="button" className="text-button" disabled={detectDisabled}
+              onClick={() => retryAutoOnboarding(tool)}>{t("重试", "Retry")} {sessionToolLabels[tool]}</button>}
+          </div>}
+          {retryable && detected.message && <p className="muted">{detected.message}</p>}
+          <form onSubmit={event => submit(event, tool)}>
+            {tool === 'cursor' && <div className="candidate-list">
+              <small>{t("会话保存在本机 .cursor/projects 里，不在项目文件夹中。选择下方目录，或自行粘贴 agent-transcripts 的完整路径。不要填写整个 projects 目录。", "Chats live under .cursor/projects. Select a folder or paste the full agent-transcripts path. Do not use the entire projects directory.")}</small>
+              {cursorChoices.map(candidate => <button type="button" key={candidate.path} disabled={!candidate.exists}
+                aria-pressed={cursorRoot === candidate.path} className={'candidate ' + (cursorRoot === candidate.path ? 'selected' : '')}
+                onClick={() => setCursorRoot(candidate.path)}>
+                <strong>{candidate.exists ? candidate.label : t("尚未创建", "Not created")}</strong><code>{candidate.path}</code>
+              </button>)}
+              {cursorChoices.length > 0 && !cursorChoices.some(candidate => candidate.exists) &&
+                <small>{t("此项目尚无 Cursor 会话目录。请在 Cursor 中单独打开这个项目并发送一条消息，目录生成后会自动刷新。不要选择父目录或其他项目的会话。", "Open this project separately in Cursor and send a message. The list refreshes automatically. Avoid parent folders and other projects.")}</small>}
+              {!cursorChoices.length && <small>{t("先为项目添加本地目录，才能定位 Cursor 会话。", "Add a local project folder to locate Cursor chats.")}</small>}
+            </div>}
+            <label>{t("会话来源目录", "Chat source folder")}{tool === 'cursor'
+              ? <input name="root" required value={cursorRoot} onChange={event => setCursorRoot(event.target.value)} placeholder={t("agent-transcripts 的完整路径", "Full agent-transcripts path")}/>
+              : <input name="root" required defaultValue={sourceRoot} placeholder={sourceRoot}/>}
+            </label>
+            {tool === 'claude' && <small>{t("填写本地 JSONL 日志目录。按日志中的工作目录匹配项目，采集结果保存在本机。", "Enter a local JSONL folder. Chats are matched by working directory and saved locally.")}</small>}
+            {tool === 'codex' && <small>{t("只读取元数据匹配的项目会话。", "Only chats with matching metadata are read.")}</small>}
+            {tool === 'cursor' && <small>{t("点选上面的目录后即可开启发现。", "Select a folder above to enable discovery.")}</small>}
+            <label className="checkbox"><input name="history" type="checkbox"/>{t("同时补录已有会话", "Import existing chats")}</label>
+            <button className="button" disabled={busy || !selected.enabled || (tool === 'cursor' && !cursorRoot.trim())}>{t("开启自动发现", "Enable discovery")}</button>
+          </form>
+          {tool !== 'claude' && <div className="tool-panel-bottom">
+            <span>{t("项目级 MCP + Recall Skill", "Project MCP + Recall Skill")}</span>
+            <button className="text-button" disabled={busy || !selected.enabled || !targetRoot} onClick={() => loadProjectPreview(tool)}>{t("预览接入 →", "Preview integration →")}</button>
+          </div>}
+        </div>;
+      })}
+      {customSources.map(item => {
+        const name = item.name || item.tool;
+        const issue = hub.sources.find(source => source.source_id === 'discovery:' + item.id &&
+          ['error', 'unavailable', 'warning', 'quarantined'].includes(source.status));
+        return <div className="tool-panel custom-source" key={item.id}>
+          <div className="tool-panel-title">
+            <span className={'tool-symbol ' + (/^antigravity$/i.test(name) ? 'antigravity' : 'custom')}>
+              <Icon name="terminal"/>
+            </span>
+            <div><h3>{name}</h3><p>{t('本机会话采集', 'Local chat capture')}</p></div>
+          </div>
+          <div className="source-row">
+            <div>
+              <strong>{!item.enabled ? t('发现已暂停', 'Discovery paused') : issue ? t('来源需要检查', 'Check source')
+                : item.has_messages ? t('已采集到会话', 'Chats imported') : t('等待新会话', 'Waiting for chats')}</strong>
+              <label>{t('会话来源目录', 'Chat source folder')}<input readOnly value={item.root} title={item.root}/></label>
+              <small>{Object.entries(item.counts).map(([key, value]) => key + ': ' + value).join(' · ')}</small>
+            </div>
+            <button className="button subtle" disabled={busy} onClick={() => void run(async () => {await apiPost('discovery', {operation: 'backfill', id: item.id});}, t("历史补录已安排", "Import scheduled"))}>{t("补录历史", "Import history")}</button><button className="button" disabled={busy} onClick={() => void run(async () => {await apiPost('discovery', {operation: 'toggle', id: item.id, enabled: !item.enabled});})}>{item.enabled ? t("暂停", "Pause") : t("开启", "Enable")}</button>
+          </div>
+        </div>;
+      })}
+    </div>
+    {preview && preview.root === targetRoot && renderPreview(preview.plan, () => setPreview(null))}
+    <AgentSourceImport key={targetRoot} projectId={projectId} projectPath={targetRoot}
+      disabled={busy || !selected.enabled || !targetRoot} changed={refreshSources}/>
+    <div className="section-title compact"><h3>{t("发现来源", "Discovery sources")}</h3><p>{t("开启后新增会话自动进入项目。关闭发现不会删除已保存的原文。", "New chats will appear automatically. Disabling discovery keeps saved transcripts.")}</p></div>
+    {builtInSources.map(item => <div className="source-row" key={item.id}><span className={'tool-badge ' + item.tool}>{sessionToolLabels[item.tool] || item.name || item.tool}</span><div><strong>{item.enabled ? (item.has_messages ? t("已采集到会话", "Chats imported") : t("发现已开启，等待新会话", "Discovery on, waiting for chats")) : t("发现已暂停", "Discovery paused")}</strong><code>{item.root}</code><small>{Object.entries(item.counts).map(([key, value]) => `${key}: ${value}`).join(' · ') || t("等待新会话", "Waiting for chats")}</small></div><button className="button subtle" disabled={busy} onClick={() => void run(async () => {await apiPost('discovery', {operation: 'backfill', id: item.id});}, t("历史补录已安排", "Import scheduled"))}>{t("补录历史", "Import history")}</button><button className="button" disabled={busy} onClick={() => void run(async () => {await apiPost('discovery', {operation: 'toggle', id: item.id, enabled: !item.enabled});})}>{item.enabled ? t("暂停", "Pause") : t("开启", "Enable")}</button></div>)}
+    <div className="connection-check"><div><h3>{t("连接检查", "Connection check")}</h3><p>{t("配置写入、MCP 可达和 Agent 实际查询是三个不同状态。", "Configuration, MCP availability and agent queries are checked separately.")}</p><small>{hub.last_mcp_call ? `${t('服务实际收到查询：', 'Query received: ')}${date(hub.last_mcp_call.time)} · ${hub.last_mcp_call.method}${t('（不证明特定客户端身份）', ' (client identity not verified)')}` : t("尚未观察到 MCP 工具查询", "No MCP query observed")}</small></div><button className="button" disabled={busy} onClick={() => void run(async () => {await apiPost('integration', {operation: 'probe'});}, t("MCP 服务连接检查通过；请在实际 Agent 中验证 Recall Skill", "MCP connected. Verify the Recall Skill in your agent."))}>{t("检查 MCP 连接", "Check MCP connection")}</button></div>
+    {hub.integrations.filter(item => item.project_id === projectId).map(installationRow)}
+    <SourceDiagnostics sources={hub.sources} projects={hub.projects} projectId={projectId}/>
+  </section>;
+}

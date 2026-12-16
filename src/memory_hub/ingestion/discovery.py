@@ -1,0 +1,331 @@
+"""Project-authorized file discovery before transcript collection."""
+
+import json
+import os
+from pathlib import Path
+import secrets
+import stat
+import time
+from uuid import uuid4
+
+from ..models import SESSION_TOOLS, Source, is_custom_agent
+from .adapters import claude_context
+from .task_sessions import resolve_task_session
+from .codex_archive import archived_codex, discovery_candidate, open_transcript, readable_log
+from .custom_sources import check_custom_overlap, iter_custom_logs
+
+
+def read_claude_cwd(path):
+    """Return the first verified working directory or the discovery state of an unreadable prefix."""
+    # Queue and file history records can precede the first message with a working directory.
+    remaining = 256 * 1024
+    invalid = False
+    with path.open('rb') as stream:
+        for _ in range(64):
+            raw = stream.readline(remaining + 1)
+            if len(raw) > remaining:
+                break
+            if not raw.endswith(b'\n'):
+                return '', 'invalid' if invalid else 'pending'
+            remaining -= len(raw)
+            if not raw.strip():
+                continue
+            try:
+                record = json.loads(raw)
+            except (ValueError, RecursionError):
+                invalid = True
+                continue
+            if not isinstance(record, dict):
+                invalid = True
+                continue
+            _, cwd = claude_context(record)
+            if cwd:
+                return cwd, 'matched'
+    return '', 'invalid' if invalid else 'metadata_limit'
+
+
+class DiscoveryManager:
+    batch_size = 200
+
+    def __init__(self, store):
+        self.store = store
+        self.source_preview_key = secrets.token_bytes(32)
+
+    @staticmethod
+    def files(root, tool=None):
+        if is_custom_agent(tool):
+            yield from iter_custom_logs(root)
+            return
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()
+                       and not (tool == 'claude' and d == 'subagents')
+                       and (Path(directory) / d).resolve().is_relative_to(root)]
+            for name in files:
+                path = Path(directory) / name
+                chosen = discovery_candidate(path, tool)
+                if chosen is None:
+                    continue
+                try:
+                    physical = chosen if chosen.is_file() else archived_codex(chosen)
+                    if (physical is None or physical.is_symlink() or chosen.is_symlink()
+                            or not chosen.resolve().is_relative_to(root)
+                            or not physical.resolve().is_relative_to(root)):
+                        continue
+                    yield chosen
+                except OSError:
+                    continue
+
+    def cursor_conflict(self, project_id, root):
+        for candidate in self.store.db.execute(
+            "SELECT d.root,p.id,p.name FROM discovery_roots d "
+            "JOIN projects p ON p.id=d.project_id WHERE d.tool='cursor' ORDER BY d.created,d.id"
+        ):
+            other = Path(candidate['root'])
+            if candidate['id'] != project_id and (root.is_relative_to(other) or other.is_relative_to(root)):
+                return {'id': candidate['id'], 'name': candidate['name']}
+        return None
+
+    def register(self, project_id, tool, root, include_history=False, *, expected_root=None, confirm_identity=False,
+                 file_snapshot=None, expected_identity=None):
+        self.store._project(project_id)
+        custom = is_custom_agent(tool)
+        if tool not in SESSION_TOOLS and not custom:
+            raise ValueError('unsupported tool')
+        if type(confirm_identity) is not bool:
+            raise ValueError('confirm_identity must be a boolean')
+        original = Path(root)
+        if not original.is_absolute() or not original.is_dir():
+            raise ValueError('会话来源必须是已存在的绝对目录。Cursor 请先单独打开该项目并产生一次会话，再选择 agent-transcripts 目录。')
+        root = original.resolve()
+        if expected_root is not None and root != expected_root:
+            raise ValueError('会话来源的位置已变化，请重新检查。')
+        with self.store.transaction():
+            root_stat = root.stat()
+            identity = f'{root_stat.st_dev}:{root_stat.st_ino}'
+            if not stat.S_ISDIR(root_stat.st_mode) or (
+                expected_identity is not None and expected_identity != identity
+            ) or (expected_root is not None and original.resolve() != expected_root):
+                raise ValueError('会话来源的位置已变化，请重新检查。')
+            routing = None
+            if custom:
+                row = self.store.db.execute('SELECT spec FROM custom_agents WHERE id=? AND project_id=? AND root=?',
+                                            (tool, project_id, str(root))).fetchone()
+                if not row or expected_root is None or expected_identity is None or confirm_identity:
+                    raise ValueError('请通过预览确认自定义日志来源。')
+                routing = json.loads(row['spec'])['source']['routing']
+            check_custom_overlap(self.store, project_id, tool, root, routing)
+            if tool == 'cursor' and self.cursor_conflict(project_id, root):
+                raise ValueError('Cursor transcript root overlaps another project')
+            existing = self.store.db.execute(
+                'SELECT * FROM discovery_roots WHERE project_id=? AND tool=? AND root=?',
+                (project_id, tool, str(root))
+            ).fetchone()
+            if existing:
+                if existing['identity'] != identity:
+                    if not confirm_identity or expected_root is not None:
+                        raise ValueError('已登记的来源目录已被替换，请在工具接入中确认后重新登记。')
+                    rid = existing['id']
+                    self.store.db.execute('UPDATE discovery_roots SET identity=?,enabled=1 WHERE id=?', (identity, rid))
+                    self.store.db.execute('DELETE FROM discovery_files WHERE root_id=?', (rid,))
+                    self.store.db.execute(
+                        'DELETE FROM diagnostics WHERE instr(source_id,?)=1 OR instr(source_id,?)=1',
+                        (f'missing-file:{rid}:', f'transcript:{rid}:'),
+                    )
+                    self._register_files(rid, root, tool, include_history, file_snapshot=file_snapshot)
+                    return {**dict(existing), 'identity': identity, 'enabled': True}
+                self.set_enabled(existing['id'], True)
+                if include_history:
+                    self.backfill(existing['id'])
+                return {**dict(existing), 'enabled': True}
+            rid = str(uuid4())
+            self.store.db.execute('INSERT INTO discovery_roots VALUES(?,?,?,?,?,?,?)',
+                                  (rid, project_id, tool, str(root), identity, 1, time.time()))
+            self._register_files(rid, root, tool, include_history, file_snapshot=file_snapshot)
+        return {'id': rid, 'project_id': project_id, 'tool': tool, 'root': str(root), 'enabled': True}
+
+    def _register_files(self, root_id, root, tool, include_history, *, file_snapshot=None):
+        files = self.files(root, tool) if file_snapshot is None else file_snapshot
+        self.store.db.executemany(
+            'INSERT INTO discovery_files(root_id,path,status) VALUES(?,?,?)',
+            ((root_id, str(path), 'pending' if include_history else 'baseline') for path in files),
+        )
+
+    def set_enabled(self, rid, enabled):
+        if not isinstance(enabled, bool):
+            raise ValueError('enabled must be boolean')
+        with self.store.transaction():
+            if not self.store.db.execute('UPDATE discovery_roots SET enabled=? WHERE id=?',
+                                         (enabled, rid)).rowcount:
+                raise ValueError('discovery root not found')
+
+    def backfill(self, rid):
+        with self.store.transaction():
+            if not self.store.db.execute('SELECT 1 FROM discovery_roots WHERE id=?', (rid,)).fetchone():
+                raise ValueError('discovery root not found')
+            self.store.db.execute("UPDATE discovery_files SET status='pending',checked=0 WHERE root_id=? "
+                                  "AND status='baseline'", (rid,))
+
+    def has_messages(self, project_id, root_id, tool):
+        return self.store.db.execute(
+            'SELECT 1 FROM messages m JOIN sessions s ON s.id=m.session_id '
+            'JOIN discovery_files f ON f.root_id=? AND f.path=m.source '
+            'LEFT JOIN sync_messages sm ON sm.local_id=m.id '
+            'WHERE m.project_id=? AND s.tool=? AND (sm.device_id IS NULL OR sm.device_id=?) LIMIT 1',
+            (root_id, project_id, tool, self.store.local_device_id),
+        ).fetchone() is not None
+
+    def status(self):
+        result = []
+        for row in self.store.db.execute('SELECT d.*,c.name FROM discovery_roots d LEFT JOIN custom_agents c '
+                                         'ON c.id=d.tool ORDER BY d.created'):
+            counts = dict(self.store.db.execute(
+                'SELECT status,count(*) FROM discovery_files WHERE root_id=? GROUP BY status', (row['id'],)))
+            data = dict(row)
+            if data['name'] is None:
+                del data['name']
+            result.append({**data, 'counts': counts,
+                           'has_messages': self.has_messages(row['project_id'], row['id'], row['tool'])})
+        return result
+
+    def watch_roots(self):
+        return [r['root'] for r in self.store.db.execute('SELECT root FROM discovery_roots WHERE enabled=1')]
+
+    def sources(self):
+        with self.store.lock:
+            roots = self.store.db.execute(
+                'SELECT DISTINCT root,tool,identity FROM discovery_roots WHERE enabled=1'
+            ).fetchall()
+        discovered = {}
+        for path, tool, expected_identity in roots:
+            root = Path(path)
+            try:
+                identity = root.stat()
+                if stat.S_ISDIR(identity.st_mode) and f'{identity.st_dev}:{identity.st_ino}' == expected_identity:
+                    discovered[path, tool, expected_identity] = tuple(self.files(root, tool))
+            except (OSError, ValueError) as exc:
+                discovered[path, tool, expected_identity] = exc
+        with self.store.lock:
+            return self._sources(discovered)
+
+    def _sources(self, discovered):
+        sources = []
+        for row in self.store.db.execute('SELECT * FROM discovery_roots WHERE enabled=1').fetchall():
+            root = Path(row['root'])
+            custom_spec = None
+            if is_custom_agent(row['tool']):
+                custom = self.store.db.execute('SELECT spec FROM custom_agents WHERE id=? AND project_id=? AND root=?',
+                                               (row['tool'], row['project_id'], row['root'])).fetchone()
+                if not custom:
+                    continue
+                custom_spec = json.loads(custom['spec'])
+            root_key = 'discovery:' + row['id']
+            projects = [owner[0] for owner in self.store.db.execute(
+                'SELECT project_id FROM discovery_roots WHERE enabled=1 AND tool=? AND root=?',
+                (row['tool'], row['root']),
+            )]
+            metadata = {'tool': row['tool'], 'path': str(root),
+                        'project_ids': projects if len(projects) == 1 else []}
+            try:
+                identity = root.stat()
+                if not stat.S_ISDIR(identity.st_mode) or f'{identity.st_dev}:{identity.st_ino}' != row['identity']:
+                    self.store.diagnostic(root_key, 'unavailable', '来源目录已被替换，请恢复原目录或重新登记可信来源。',
+                                          code='directory_replaced', **metadata)
+                    continue
+                paths = discovered.get((row['root'], row['tool'], row['identity']), ())
+                if isinstance(paths, Exception):
+                    raise paths
+                for path in paths:
+                    self.store.db.execute('INSERT OR IGNORE INTO discovery_files(root_id,path,status) '
+                                          "VALUES(?,?,'pending')", (row['id'], str(path)))
+                candidates = self.store.db.execute(
+                    "SELECT * FROM discovery_files WHERE root_id=? AND status!='baseline' "
+                    'ORDER BY checked,path LIMIT ?', (row['id'], self.batch_size)).fetchall()
+                for item in candidates:
+                    path = Path(item['path'])
+                    state = item['status']
+                    try:
+                        located = readable_log(path, row['tool'])
+                        if path.is_symlink() or not path.resolve().is_relative_to(root):
+                            state = 'outside_root'
+                        elif located is None:
+                            state = 'missing' if state in ('accepted', 'missing') else 'pending'
+                        elif located.is_symlink() or not located.resolve().is_relative_to(root):
+                            state = 'outside_root'
+                        elif row['tool'] == 'cursor' or (custom_spec and path.suffix == '.jsonl'):
+                            state = 'accepted'
+                        elif path.suffix != '.jsonl':
+                            state = 'unsupported'
+                        elif row['tool'] == 'claude':
+                            state = self._claude_file_state(path, row['project_id'])
+                        else:
+                            with open_transcript(path) as stream:
+                                header = stream.readline(65537)
+                            if len(header) > 65536:
+                                state = 'unsupported'
+                            elif not header.endswith(b'\n'):
+                                state = 'pending'
+                            else:
+                                meta = json.loads(header)
+                                cwd = meta.get('payload', {}).get('cwd')
+                                state = ('accepted' if meta.get('type') == 'session_meta'
+                                         and isinstance(cwd, str) and Path(cwd).is_absolute()
+                                         and self.store.resolve_project(cwd) == row['project_id']
+                                         else 'unmatched')
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        state = 'pending'
+                    self._file_state(row, path, item['status'], state)
+                for item in self.store.db.execute(
+                    "SELECT path FROM discovery_files WHERE root_id=? AND status='accepted'", (row['id'],)
+                ).fetchall():
+                    path = Path(item['path'])
+                    located = readable_log(path, row['tool'])
+                    if (located is not None and not located.is_symlink() and not path.is_symlink()
+                            and path.resolve().is_relative_to(root) and located.resolve().is_relative_to(root)):
+                        allowed = tuple(r[0] for r in self.store.db.execute(
+                            'SELECT d.project_id FROM discovery_roots d JOIN projects p ON p.id=d.project_id '
+                            'WHERE d.enabled=1 AND p.enabled=1 AND d.tool=? AND d.root=? AND d.identity=?',
+                            (row['tool'], row['root'], row['identity']))) if row['tool'] != 'cursor' else (row['project_id'],)
+                        sources.append(Source(row['tool'], str(path), row['project_id'],
+                                              project_filter=allowed,
+                                              authorized_root=str(root), root_identity=row['identity'],
+                                              custom_spec=custom_spec))
+                    elif located is None and not path.exists():
+                        self._file_state(row, path, 'accepted', 'missing')
+                self.store.diagnostic(root_key, 'watching',
+                                      f'{len(candidates)} metadata checks; bounded batches', **metadata)
+            except FileNotFoundError:
+                self.store.diagnostic(root_key, 'unavailable', '来源目录暂不可用。',
+                                      code='source_missing', **metadata)
+            except (OSError, ValueError) as exc:
+                self.store.diagnostic(root_key, 'error', str(exc), **metadata)
+        return sources
+
+    def _claude_file_state(self, path, project_id):
+        cwd, state = read_claude_cwd(path)
+        if not cwd:
+            return state
+        binding = resolve_task_session(self.store, "claude", path.stem, cwd, path)
+        if binding:
+            owner = self.store.resolve_project(cwd)
+            return ('accepted' if binding["enabled"] and binding["project_id"] == project_id
+                    and owner in (None, project_id) else 'unmatched')
+        return 'accepted' if Path(cwd).is_absolute() and self.store.resolve_project(cwd) == project_id else 'unmatched'
+
+    def _file_state(self, root, path, previous, state):
+        key = f"missing-file:{root['id']}:{path}"
+        if state == 'missing' and previous != 'missing':
+            self.store.diagnostic(key, 'unavailable', '日志文件暂不可用。', code='file_missing',
+                                  tool=root['tool'], path=str(path), project_ids=[root['project_id']])
+        elif previous == 'missing' and state != 'missing':
+            self.store.ingest.clear_diagnostic(key)
+        if root['tool'] == 'claude' and previous != state:
+            issue = f"transcript:{root['id']}:{path}"
+            if state in ('invalid', 'metadata_limit'):
+                detail = ('Claude Code 日志包含无法读取的记录。' if state == 'invalid'
+                          else '未能在日志开头确认 Claude Code 会话的工作目录。')
+                self.store.diagnostic(issue, 'warning', detail, code='invalid_transcript', tool=root['tool'],
+                                      path=str(path), project_ids=[])
+            elif previous in ('invalid', 'metadata_limit'):
+                self.store.ingest.clear_diagnostic(issue)
+        self.store.db.execute('UPDATE discovery_files SET status=?,checked=? WHERE root_id=? AND path=?',
+                              (state, time.time_ns(), root['id'], str(path)))

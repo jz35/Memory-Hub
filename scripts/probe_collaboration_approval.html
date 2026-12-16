@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory Hub · 本机协作授权</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#f3f5f7;color:#182634;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:590px;margin:6vh auto;padding:24px}article{padding:clamp(18px,4vw,32px);background:white;border:1px solid #dce1e5;border-radius:14px}
+header,footer,div{display:flex;align-items:center;justify-content:space-between;gap:10px}header{font-weight:650;margin-bottom:18px}
+small{color:#546575;font-weight:400}h1{font-size:24px;margin:0 0 6px}p{margin:0;color:#526270}
+dl{margin:22px 0}div{border-top:1px solid #e8ecef;padding:9px 0;flex-wrap:wrap}dt{color:#526270}dd{margin:0;overflow-wrap:anywhere}
+button{font:inherit;font-weight:600;padding:10px 19px;border-radius:8px;cursor:pointer;border:1px solid #cad3db;background:white;color:#39495a}
+#approve{color:white;background:#07644f;border-color:#07644f;flex:1}button:disabled{opacity:.5;cursor:default}
+#state{color:#07644f;margin:18px 0;font-weight:600}footer[hidden]{display:none}
+</style></head><body><main><header>Memory Hub <small>本机实验 · P0.3</small></header>
+<article><h1>修复计算器的加法错误</h1>
+<p>仅在临时示例项目中执行。批准后会使用你的 DeepSeek 配置，可能产生 API 费用。</p>
+<dl><div><dt>协作双方</dt><dd>Codex → Claude Code</dd></div>
+<div><dt>模型</dt><dd>deepseek-flash[1m]</dd></div>
+<div><dt>允许修改</dt><dd>src/calculator.py</dd></div>
+<div><dt>允许执行</dt><dd>一次固定加法测试</dd></div>
+<div><dt>执行限制</dt><dd>一次启动 · 最长 60 秒</dd></div></dl>
+<p>不开放任意命令，不修改现有项目和配置文件。</p>
+<p id="state" role="status">正在核验本机授权会话…</p>
+<footer hidden><button id="reject">拒绝任务</button><button id="approve">批准执行</button></footer>
+</article></main>
+<script>
+const state=document.querySelector('#state'),bar=document.querySelector('footer');
+const ticket=new URLSearchParams(location.hash.slice(1)).get('ticket');
+history.replaceState(null,'','/ui/');
+let csrf='';
+const labels={proposed:'等待你的决定',running:'已批准，Claude Code 正在执行…',rejected:'已拒绝，未启动执行器。',failed:'实验未通过，请返回 Codex 查看。',review:'执行成功，请返回 Codex 审查。',reviewed:'已登记审查结论，可以关闭此页。'};
+async function request(path,body){
+ const response=await fetch('/api/ui/'+path,body?{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)}:{});
+ if(!response.ok)throw Error();
+ return response.json();
+}
+async function show(data){
+ state.textContent=labels[data.state];bar.hidden=data.state!=='proposed';
+ if(data.state==='running')setTimeout(()=>request('p03/status').then(show).catch(fail),1000);
+}
+function fail(){bar.hidden=true;state.textContent='本机会话已过期或连接已关闭，请返回 Codex 核实任务状态。'}
+bar.onclick=event=>{
+ if(!['approve','reject'].includes(event.target.id))return;
+ bar.hidden=true;
+ request('p03/'+event.target.id,{}).then(show).catch(fail);
+};
+request('session',{ticket}).then(data=>{csrf=data.csrf;return request('p03/status')}).then(show).catch(fail);
+</script></body></html>

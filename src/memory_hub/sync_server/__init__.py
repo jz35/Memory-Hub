@@ -1,0 +1,1 @@
+"""Independent cloud synchronization service."""

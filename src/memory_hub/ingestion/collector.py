@@ -1,0 +1,636 @@
+"""File notifications are hints. Transactional checkpoints and rescans provide recovery."""
+
+import asyncio
+from contextlib import suppress
+import hashlib
+from pathlib import Path
+import sys
+
+from watchfiles import awatch
+
+from .adapters import CURSOR_PARSER_VERSION, parse_claude_record, parse_cursor_text, parse_custom_record, parse_record
+from .codex_archive import (
+    UNCOMPRESSED_LINE_CEILING,
+    archived_codex,
+    logical_jsonl,
+    open_transcript,
+    prefix_digest,
+)
+from .custom_sources import open_custom_log
+from .oversized_records import absolute_cwd, read_oversized_line
+from .task_sessions import route, link_source_event
+
+MACOS_RESCAN_SECONDS = 10
+
+
+def prefix_hash(path, count, *, opener=None):
+    digest = hashlib.sha256()
+    with (opener() if opener else Path(path).open("rb")) as f:
+        remaining = count
+        while remaining:
+            piece = f.read(min(65536, remaining))
+            if not piece:
+                break
+            digest.update(piece)
+            remaining -= len(piece)
+    return digest.hexdigest()
+
+
+class Collector:
+    def __init__(self, store, sources, record_limit=4 * 1024 * 1024, discovery=None, scout=None):
+        self.store, self.sources, self.record_limit = store, sources, record_limit
+        self.discovery, self.scout = discovery, scout
+        self.stop = asyncio.Event()
+        self._scan_lock = asyncio.Lock()
+
+    def scan_once(self):
+        more = False
+        if self.scout:
+            try:
+                self.scout.scan()
+            except (OSError, ValueError) as exc:
+                self.store.diagnostic("auto-projects", "error", f"{type(exc).__name__}: {exc}")
+        sources = list(self.sources)
+        seen = {(s.tool, str(Path(s.path).resolve())) for s in sources}
+        if self.discovery:
+            for discovered in self.discovery.sources():
+                if (discovered.tool, str(Path(discovered.path).resolve())) not in seen:
+                    sources.append(discovered)
+                    seen.add((discovered.tool, str(Path(discovered.path).resolve())))
+        for source in sources:
+            if not source.enabled:
+                continue
+            root = Path(source.path).resolve()
+            root_key = self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root)
+            archive = archived_codex(root) if source.tool == "codex" else None
+            if not root.exists() and archive is None:
+                file_missing = bool(source.authorized_root) or root.suffix in (".jsonl", ".txt")
+                self._diagnostic(source, root, "unavailable", "日志文件暂不可用。" if file_missing else "来源路径暂不可用。",
+                                 key=root_key, code="file_missing" if file_missing else "source_missing")
+                continue
+            try:
+                boundary = archive if archive is not None and not root.exists() else Path(source.path)
+                self.check_boundary(source, boundary)
+            except (ValueError, OSError):
+                self._diagnostic(source, root, "error", "来源已离开授权目录或授权目录发生变化。",
+                                 key=root_key, code="source_boundary")
+                continue
+            if not source.authorized_root:
+                self.store.ingest.clear_diagnostic(root_key)
+                self.store.ingest.clear_diagnostic(str(root), detail="source does not exist")
+            count = 0
+            for path in self._iter_logs(source, root, archive):
+                count += 1
+                if count > 10000:
+                    self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
+                    break
+                try:
+                    more = bool(self._sync(source, path)) or more
+                except FileNotFoundError:
+                    self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                except Exception as exc:
+                    self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+        return more
+
+    @staticmethod
+    def _iter_logs(source, root, archive):
+        if root.is_file() or archive is not None:
+            yield root
+            return
+        if not root.is_dir():
+            return
+        for path in root.rglob("*"):
+            if path.is_symlink():
+                continue
+            if source.tool == "codex" and path.name.endswith(".jsonl.zst"):
+                logical = logical_jsonl(path)
+                try:
+                    if logical.is_file() or not path.resolve().is_relative_to(root):
+                        continue
+                except OSError:
+                    continue
+                yield logical
+                continue
+            if not path.is_file() or path.suffix not in (".jsonl", ".txt"):
+                continue
+            try:
+                if not path.resolve().is_relative_to(root):
+                    continue
+            except OSError:
+                continue
+            yield path
+
+    @staticmethod
+    def _same_container(checkpoint, stat, identity):
+        return (
+            checkpoint.get("storage") == "zstd"
+            and checkpoint.get("container_size") == stat.st_size
+            and checkpoint.get("container_mtime") == stat.st_mtime_ns
+            and checkpoint.get("container_identity") == identity
+        )
+
+    @staticmethod
+    def check_boundary(source, path):
+        if source.authorized_root:
+            allowed = Path(source.authorized_root)
+            if (f'{allowed.stat().st_dev}:{allowed.stat().st_ino}' != source.root_identity
+                    or not path.resolve().is_relative_to(allowed) or path.is_symlink()):
+                raise ValueError('discovered source left its authorized root')
+
+    @staticmethod
+    def key(source, path):
+        return source.tool + ":" + str(path.resolve())
+
+    @staticmethod
+    def fallback_session(path):
+        return path.stem + ":" + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:12]
+
+    def _diagnostic(self, source, path, status, detail, *, key=None, **metadata):
+        self.store.diagnostic(
+            key or self.key(source, path), status, detail, tool=source.tool, path=str(path),
+            project_ids=[source.project_id] if source.project_id else [], **metadata,
+        )
+
+    def _physical_log(self, source, path):
+        if path.is_file() and not path.is_symlink():
+            return path, False
+        if source.tool == "codex":
+            archived = archived_codex(path)
+            if archived is not None:
+                return archived, True
+        return path, False
+
+    def _sync(self, source, path):
+        self.check_boundary(source, path)
+        physical, compressed = self._physical_log(source, path)
+        if not physical.is_file():
+            raise FileNotFoundError(path)
+        if compressed:
+            self.check_boundary(source, physical)
+
+        def open_log():
+            if source.custom_spec:
+                return open_custom_log(path, Path(source.authorized_root), source.root_identity)
+            if compressed:
+                return open_transcript(path)
+            return path.open("rb")
+
+        def current_prefix(count):
+            if compressed or source.custom_spec:
+                return prefix_hash(path, count, opener=open_log)
+            return prefix_hash(path, count)
+
+        key = self.key(source, path)
+        cp = self.store.checkpoint(key)
+        stat = physical.stat()
+        identity = f"{stat.st_dev}:{stat.st_ino}"
+        parser_changed = (
+            bool(cp) and source.tool == "cursor" and cp.get("parser_version", 1) < CURSOR_PARSER_VERSION
+        )
+        refreshing = parser_changed or cp.get("parser_refresh", False)
+        if cp.get("quarantined"):
+            detail = ("自定义 JSONL 日志须增量追加，文件改写或替换已隔离。" if source.custom_spec
+                      else "source rewrite after deletion needs explicit re-registration")
+            self._diagnostic(source, path, "quarantined", detail)
+            return
+        if source.tool == "codex" and path.suffix == ".jsonl":
+            self._note_codex_lineage(path)
+        container_matches = compressed and self._same_container(cp, stat, identity)
+        if container_matches and cp.get("archive_complete") and not refreshing:
+            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            return
+        if not compressed and not refreshing and cp.get("size") == stat.st_size and cp.get("mtime") == stat.st_mtime_ns:
+            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            return
+        if source.project_id and not any(
+            p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()
+        ):
+            self._diagnostic(source, path, "paused", "project paused or removed")
+            return
+        if path.suffix == ".txt":
+            if source.tool != "cursor":
+                raise ValueError("text transcripts are supported for Cursor only")
+            return self._snapshot(source, path, cp)
+        offset = cp.get("offset", 0)
+        if compressed:
+            if container_matches or not offset:
+                rewritten = False
+            else:
+                digest, complete = prefix_digest(open_log, offset)
+                rewritten = bool(cp) and (not complete or digest != cp.get("prefix_hash"))
+        else:
+            rewritten = bool(cp) and (
+                stat.st_size < offset
+                or cp.get("identity") != identity
+                or current_prefix(offset) != cp.get("prefix_hash")
+            )
+        sid = cp.get("session", self.fallback_session(path))
+        if rewritten:
+            if source.custom_spec:
+                with self.store.transaction():
+                    self.store.save_checkpoint(key, {**cp, "quarantined": True})
+                self._diagnostic(source, path, "quarantined", "自定义 JSONL 日志须增量追加，文件改写或替换已隔离。")
+                return
+            with self.store.lock:
+                excluded = self.store.db.execute(
+                    "SELECT 1 FROM exclusions WHERE session_id=? OR instr(native_key,?)=1 LIMIT 1",
+                    (source.tool + ":" + sid, f"source:{path.resolve()}:v"),
+                ).fetchone()
+            if excluded:
+                with self.store.transaction():
+                    self.store.save_checkpoint(key, {**cp, "quarantined": True})
+                self._diagnostic(source, path, "quarantined", "rewritten source has deleted messages; inspect first")
+                return
+            offset = 0
+        anchor = cp.get("refresh_anchor") if refreshing else None
+        if parser_changed and not rewritten and cp.get("offset", 0):
+            anchor = {"offset": cp["offset"], "hash": cp["prefix_hash"]}
+        if rewritten:
+            anchor = None
+        if parser_changed:
+            offset = 0  # Parser-only replays keep the same source generation and byte-position identities.
+        if anchor and not self._refresh_stable(source, key, cp, path, anchor):
+            return
+        generation = cp.get("generation", 0) + int(rewritten)
+        context = {
+            "session": sid if offset else self.fallback_session(path),
+            "cwd": cp.get("cwd", "") if offset else "",
+            "session_known": cp.get("session_known", True) if offset else True,
+            "cwd_known": cp.get("cwd_known", True) if offset else True,
+        }
+        events, end = [], offset
+        oversized = []
+        malformed = []
+        uncertain_messages = 0
+        consumed = hashlib.sha256()
+        hit_eof = False
+        self.check_boundary(source, path)
+        with open_log() as f:
+            self.check_boundary(source, path)
+            remaining = offset
+            while remaining:
+                piece = f.read(min(65536, remaining))
+                if not piece:
+                    raise ValueError("source shortened during read; retry next scan")
+                consumed.update(piece)
+                remaining -= len(piece)
+            if offset and consumed.hexdigest() != cp.get("prefix_hash"):
+                raise ValueError("consumed prefix changed during read; retry source validation")
+            while end - offset < 512 * 1024:
+                start = f.tell()
+                raw = f.readline(self.record_limit + 1)
+                if not raw:
+                    hit_eof = True
+                    break
+                if len(raw) > self.record_limit:
+                    limit = f.tell() + UNCOMPRESSED_LINE_CEILING if compressed else stat.st_size
+                    recovered = read_oversized_line(source.tool, f, raw, consumed, limit)
+                    if recovered is None:
+                        break
+                    consumed, fields = recovered
+                    end = f.tell()
+                    if source.custom_spec:
+                        oversized.append((start, {"session_known": False, "cwd_known": False}))
+                        continue
+                    if fields is None:
+                        context["session_known"] = context["cwd_known"] = False
+                    else:
+                        for field, value in fields.items():
+                            context[field] = value
+                            context[field + "_known"] = True
+                    oversized.append((start, dict(context)))
+                    continue
+                if not raw.endswith(b"\n"):
+                    break
+                consumed.update(raw)
+                end = f.tell()
+                if not raw.strip():
+                    continue
+                if source.custom_spec:
+                    try:
+                        custom_event = parse_custom_record(raw, source.custom_spec)
+                    except (ValueError, RecursionError):
+                        malformed.append(start)
+                        continue
+                    if custom_event:
+                        events.append((custom_event, start, {'session': custom_event.session_id, 'cwd': custom_event.cwd}))
+                    continue
+                if source.tool == "claude":
+                    try:
+                        record_events = parse_claude_record(raw)
+                    except (ValueError, RecursionError):
+                        # Each later Claude message supplies its own session and cwd.
+                        # Checkpoint only complete lines so a partial append can finish.
+                        malformed.append(start)
+                        continue
+                else:
+                    event = parse_record(source.tool, raw.decode("utf-8-sig"))
+                    record_events = [event] if event else []
+                for event in record_events:
+                    if event.session_id and (context["session_known"] or "\0" not in event.session_id):
+                        context["session"] = event.session_id
+                        context["session_known"] = True
+                    if event.cwd and (context["cwd_known"] or absolute_cwd(event.cwd)):
+                        context["cwd"] = event.cwd
+                        context["cwd_known"] = True
+                    if event.role != "metadata":
+                        if context["session_known"] and context["cwd_known"]:
+                            events.append((event, start, dict(context)))
+                        else:
+                            uncertain_messages += 1
+        read_hash = consumed.hexdigest()
+        finished = hit_eof if compressed else end == stat.st_size
+        if current_prefix(end) != read_hash:
+            raise ValueError("source changed during read; retry next scan")
+        if anchor and not self._refresh_stable(source, key, cp, path, anchor):
+            return
+        with self.store.transaction():
+            if source.custom_spec:
+                self.check_boundary(source, path)
+                if not self.store.db.execute(
+                    'SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id '
+                    'WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1',
+                    (source.project_id, source.tool, source.authorized_root, source.root_identity),
+                ).fetchone():
+                    return
+            for event, start, ctx in events:
+                self._save(source, path, event, start, generation, ctx, repair_topics=refreshing)
+            skipped = self._save_skips(source, path, key, cp, oversized, uncertain_messages,
+                                       rewritten or parser_changed)
+            new_cp = {
+                "offset": end,
+                "prefix_hash": read_hash,
+                "identity": identity,
+                "generation": generation,
+                "parser_version": CURSOR_PARSER_VERSION if source.tool == "cursor" else 1,
+                "parser_refresh": bool(refreshing and not finished),
+                "skipped": skipped,
+                **context,
+            }
+            if source.tool == "claude" or source.custom_spec:
+                previous = {} if rewritten else cp.get("malformed", {})
+                if malformed:
+                    previous = {
+                        "count": previous.get("count", 0) + len(malformed),
+                        "offsets": [*previous.get("offsets", []), *malformed][-16:],
+                    }
+                    self._diagnostic(
+                        source, path, "warning", "已跳过无法解析的日志记录。" if source.custom_spec
+                        else "已跳过无法解析的 Claude Code 日志记录。",
+                        key=f"malformed:{key}", code="invalid_transcript",
+                        skipped_count=previous["count"], skipped_offsets=previous["offsets"],
+                    )
+                elif rewritten:
+                    self.store.ingest.clear_diagnostic(f"malformed:{key}")
+                new_cp["malformed"] = previous
+            if new_cp["parser_refresh"] and anchor:
+                new_cp["refresh_anchor"] = anchor
+            if compressed:
+                new_cp.update(
+                    storage="zstd", container_size=stat.st_size, container_mtime=stat.st_mtime_ns,
+                    container_identity=identity, archive_complete=finished,
+                )
+            elif finished:
+                new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+            self.store.save_checkpoint(key, new_cp)
+        more = (not finished) and end - offset >= 512 * 1024
+        self._diagnostic(
+            source, path,
+            "caught_up" if finished else "backfilling" if more else "pending",
+            "" if finished else "waiting for complete records or next batch",
+        )
+        return more
+
+    def _note_codex_lineage(self, path):
+        """Read only the first record. A full replay would assign topics again."""
+        try:
+            with open_transcript(path) as handle:
+                raw = handle.readline(self.record_limit + 1)
+        except OSError:
+            return
+        if not raw or len(raw) > self.record_limit or not raw.endswith(b"\n"):
+            return
+        try:
+            event = parse_record("codex", raw.decode("utf-8-sig"))
+        except ValueError:
+            return
+        if not event or not event.session_id:
+            return
+        self.store.note_session(
+            "codex",
+            event.session_id,
+            kind=event.kind,
+            parent_session=event.parent_session_id,
+            agent_label=event.agent_label,
+        )
+
+    def _refresh_stable(self, source, key, checkpoint, path, anchor):
+        if prefix_hash(path, anchor["offset"]) == anchor["hash"]:
+            return True
+        with self.store.transaction():
+            self.store.save_checkpoint(key, {**checkpoint, "quarantined": True})
+        self._diagnostic(source, path, "quarantined", "source changed during parser refresh; inspect before replay")
+        return False
+
+    def _save_skips(self, source, path, key, checkpoint, oversized, uncertain_messages, reset):
+        previous = checkpoint.get("skipped", {})
+        skipped = {} if reset else dict(previous)
+        if reset:
+            for project_id in previous:
+                self.store.ingest.clear_diagnostic(f"oversized:{key}:{project_id}")
+        changed = set()
+        for position, context in oversized:
+            project_id = self._skip_project(source, context, path) or ""
+            old = skipped.get(project_id, {})
+            skipped[project_id] = {
+                **old,
+                "count": old.get("count", 0) + 1,
+                "offsets": [*old.get("offsets", []), position][-16:],
+            }
+            changed.add(project_id)
+        if uncertain_messages:
+            old = skipped.get("", {})
+            skipped[""] = {**old, "uncertain": old.get("uncertain", 0) + uncertain_messages}
+            changed.add("")
+        for project_id in changed:
+            info = skipped[project_id]
+            self.store.diagnostic(
+                f"oversized:{key}:{project_id}", "warning", "日志包含超长记录或归属不明的消息。",
+                tool=source.tool, path=str(path), project_ids=[project_id] if project_id else [],
+                code="oversized_record", skipped_count=info.get("count", 0), skipped_offsets=info.get("offsets", []),
+                uncertain_count=info.get("uncertain", 0),
+            )
+        return skipped
+
+    def _skip_project(self, source, context, path=None):
+        if not (context["session_known"] and context["cwd_known"]):
+            return None
+        if not self._valid_source_cwd(source, context["cwd"]):
+            return None
+        project_id, _, _ = route(self.store, source, context, path)
+        return project_id if self._project_allowed(source, project_id) else None
+
+    @staticmethod
+    def _project_allowed(source, project_id):
+        allowed = ((source.project_filter,) if isinstance(source.project_filter, str)
+                   else source.project_filter)
+        return allowed is None or project_id in allowed
+
+    @staticmethod
+    def _valid_source_cwd(source, cwd):
+        shared_builtin = source.authorized_root and source.tool in ('codex', 'claude')
+        shared_custom = source.custom_spec and source.custom_spec['source']['routing'] == 'cwd'
+        return not (shared_builtin or shared_custom) or (isinstance(cwd, str) and absolute_cwd(cwd))
+
+    def _save(self, source, path, event, position, generation, context, repair_topics=False):
+        cwd = event.cwd if source.custom_spec else event.cwd or context.get("cwd")
+        if not self._valid_source_cwd(source, cwd):
+            return
+        pid, binding, valid = route(self.store, source, dict(context, cwd=cwd), path)
+        if binding and not self._project_allowed(source, pid):
+            # Checkpoints are shared by path. Let the authorized source consume this batch.
+            raise ValueError("managed session outside source scope")
+        if not valid or not self._project_allowed(source, pid):
+            return  # Never persist foreign-project bodies in unassigned or other projects.
+        native = (
+            event.native_id
+            if event.native_id and event.native_id not in (":call", ":output")
+            else (f"source:{path.resolve()}:v{generation}:{position}")
+        )
+        if not pid:
+            self.store.hold_unassigned(
+                self.key(source, path),
+                {
+                    "session": context["session"],
+                    "tool": source.tool,
+                    "native_key": native,
+                    "role": event.role,
+                    "text": event.text,
+                    "source": str(path.resolve()),
+                    "position": position,
+                    "timestamp": event.timestamp,
+                    "evidence": event.evidence,
+                },
+            )
+            return
+        mid = self.store.add_message(
+            pid,
+            context["session"],
+            source.tool,
+            native,
+            event.role,
+            event.text,
+            source=str(path.resolve()),
+            position=position,
+            timestamp=event.timestamp,
+            evidence=event.evidence,
+        )
+        if mid:
+            if binding:
+                link_source_event(self.store, binding, native, mid)
+            if repair_topics:
+                self.store.discard_cursor_wrapper_topics(pid, mid)
+            self.store.assign_topic(pid, mid)
+
+    def _snapshot(self, source, path, cp):
+        self.check_boundary(source, path)
+        stat = path.stat()
+        if stat.st_size > self.record_limit:
+            raise ValueError("Cursor text snapshot exceeds record limit; use JSONL or narrower export")
+        text = path.read_text(encoding="utf-8-sig")
+        after = path.stat()
+        if (stat.st_size, stat.st_mtime_ns, stat.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+            raise ValueError("snapshot changed during read; retry next scan")
+        events = parse_cursor_text(text)
+        sid = self.fallback_session(path)
+        key = self.key(source, path)
+        with self.store.lock:
+            excluded = cp and self.store.db.execute(
+                "SELECT 1 FROM exclusions WHERE session_id=? LIMIT 1", (source.tool + ":" + sid,)
+            ).fetchone()
+        if excluded:
+            self._diagnostic(source, path, "quarantined", "text snapshot changed after deletion")
+            return
+        with self.store.transaction():
+            for index, event in enumerate(events):
+                self._save(
+                    source,
+                    path,
+                    event,
+                    index,
+                    0,
+                    {"session": sid, "cwd": ""},
+                    repair_topics=bool(cp) and cp.get("parser_version", 1) < CURSOR_PARSER_VERSION,
+                )
+            self.store.save_checkpoint(
+                key,
+                {"size": stat.st_size, "mtime": stat.st_mtime_ns, "parser_version": CURSOR_PARSER_VERSION},
+            )
+        self._diagnostic(source, path, "caught_up", "text export; no tool execution evidence in this format")
+
+    async def _scan(self):
+        async with self._scan_lock:
+            while True:
+                more = await asyncio.to_thread(self.scan_once)
+                if not more or self.stop.is_set():
+                    break
+                await asyncio.sleep(0)
+
+    async def run(self):
+        await self._scan()
+        roots, watcher = None, None
+        changed = asyncio.Event()
+        on_macos = sys.platform == "darwin"
+        rescan_seconds = MACOS_RESCAN_SECONDS if on_macos else 60
+
+        def current_roots():
+            paths = [s.path for s in self.sources if s.enabled]
+            if self.discovery:
+                with self.store.lock:
+                    paths.extend(self.discovery.watch_roots())
+            if self.scout:
+                paths.extend(self.scout.watch_roots())
+            return tuple(sorted({str(Path(p).resolve().parent if Path(p).is_file() else Path(p).resolve())
+                                 for p in paths if Path(p).exists()}))
+
+        async def watch(paths):
+            try:
+                async for _ in awatch(
+                    *paths,
+                    stop_event=self.stop,
+                    debounce=2000,
+                    step=200,
+                    # FSEvents can miss writes in background app sessions.
+                    force_polling=True if on_macos else None,
+                    watch_filter=lambda change, path: path.endswith((".jsonl", ".txt", ".jsonl.zst")),
+                ):
+                    changed.set()
+            except Exception as exc:
+                self.store.diagnostic("watcher", "error", str(exc))
+
+        last_scan = asyncio.get_running_loop().time()
+        try:
+            while not self.stop.is_set():
+                selected = await asyncio.to_thread(current_roots)
+                if selected != roots:
+                    if watcher:
+                        watcher.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await watcher
+                    roots = selected
+                    watcher = asyncio.create_task(watch(roots)) if roots else None
+                    changed.set()
+                if changed.is_set() or asyncio.get_running_loop().time() - last_scan >= rescan_seconds:
+                    changed.clear()
+                    await self._scan()
+                    last_scan = asyncio.get_running_loop().time()
+                try:
+                    await asyncio.wait_for(self.stop.wait(), timeout=1)
+                except TimeoutError:
+                    pass
+        finally:
+            self.stop.set()
+            if watcher:
+                watcher.cancel()
+                with suppress(asyncio.CancelledError):
+                    await watcher

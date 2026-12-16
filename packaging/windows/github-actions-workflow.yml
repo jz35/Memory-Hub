@@ -1,0 +1,62 @@
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['src/**', 'frontend/**', 'tests/**', 'scripts/**', 'packaging/**', 'pyproject.toml', '.github/workflows/windows-desktop.yml']
+  pull_request:
+    paths: ['src/**', 'frontend/**', 'tests/**', 'scripts/**', 'packaging/**', 'pyproject.toml', '.github/workflows/windows-desktop.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build, test, and run frozen service checks
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - name: Installer protection and native shortcut argument regression checks
+        shell: pwsh
+        run: ./scripts/test_windows_install.ps1
+      - name: Install into isolated directories and verify desktop shortcuts
+        shell: pwsh
+        run: |
+          $Install = Join-Path $env:RUNNER_TEMP 'Memory Hub test/客户端'
+          $Data = Join-Path $env:RUNNER_TEMP 'Memory Hub test/数据'
+          $Desktop = Join-Path $env:RUNNER_TEMP 'Memory Hub test/Desktop'
+          $Menu = Join-Path $env:RUNNER_TEMP 'Memory Hub test/Menu'
+          ./scripts/install_windows.ps1 -InstallDir $Install -DataDir $Data -DesktopDir $Desktop -StartMenuDir $Menu -NoLaunch
+          $Shell = New-Object -ComObject WScript.Shell
+          foreach ($Folder in @($Desktop, $Menu)) {
+            $Shortcut = $Shell.CreateShortcut((Join-Path $Folder 'Memory Hub.lnk'))
+            if ($Shortcut.TargetPath -ne (Join-Path $Install 'MemoryHub.exe')) { throw 'Wrong shortcut target' }
+            if ($Shortcut.Arguments -ne ('--data-dir "{0}"' -f $Data)) { throw 'Wrong shortcut arguments' }
+          }
+          if (Test-Path -LiteralPath $Data) { throw 'Installer unexpectedly changed memory data' }
+          $Report = Join-Path $env:RUNNER_TEMP 'installed-self-test.json'
+          $Check = Start-Process (Join-Path $Install 'MemoryHub.exe') -ArgumentList ('--self-test --report "{0}"' -f $Report) -WindowStyle Hidden -PassThru
+          if (-not $Check.WaitForExit(60000)) { $Check.Kill(); throw 'Installed self-test timed out' }
+          if ($Check.ExitCode -ne 0) { throw 'Installed self-test failed' }
+          if (-not (Get-Content $Report -Raw | ConvertFrom-Json).passed) { throw 'Installed report failed' }
+      - name: Assemble portable installer ZIP
+        shell: pwsh
+        run: Compress-Archive -Path dist/MemoryHub,dist/install_windows.ps1,dist/Install.cmd,dist/README.md -DestinationPath dist/MemoryHub-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MemoryHub-Windows-x64
+          path: |
+            dist/MemoryHub-Windows-x64.zip
+            dist/desktop-self-test.json

@@ -1,0 +1,59 @@
+name: Linux desktop
+
+on:
+  push:
+    branches: ['codex/v070-p6-platform-verification']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build and install the desktop package
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv xvfb openbox xdotool
+          bash scripts/build_linux.sh
+          sudo apt-get install -y ./dist/MemoryHub-v*-Linux-amd64.deb
+          memory-hub-desktop --self-test --report "$RUNNER_TEMP/linux-self-test.json"
+      - name: Launch, close and relaunch in a Linux graphical session
+        run: |
+          xvfb-run -a dbus-run-session -- bash -euo pipefail <<'EOF'
+          openbox &
+          wm=$!
+          trap 'kill "$wm" 2>/dev/null || true' EXIT
+          data="$RUNNER_TEMP/linux-desktop-data"
+          for attempt in 1 2; do
+            memory-hub-desktop --data-dir "$data" &
+            desktop=$!
+            window=$(timeout 30s xdotool search --sync --onlyvisible --limit 1 --pid "$desktop" --name '^Memory Hub$')
+            curl --fail --silent http://127.0.0.1:8765/health > /dev/null
+            xdotool windowactivate --sync "$window" key alt+F4
+            timeout 20s tail --pid="$desktop" -f /dev/null
+            wait "$desktop"
+            if curl --max-time 2 --silent http://127.0.0.1:8765/health > /dev/null; then
+              exit 1
+            fi
+          done
+          EOF
+          sudo apt-get remove -y memory-hub
+          test -f "$RUNNER_TEMP/linux-desktop-data/memory.sqlite3"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-amd64
+          path: |
+            dist/MemoryHub-v*-Linux-amd64.deb*
+            ${{ runner.temp }}/linux-self-test.json

@@ -1,0 +1,77 @@
+name: macOS desktop
+
+on:
+  push:
+    branches: ['codex/v070-p6-platform-verification']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUTF8: '1'
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
+  MEMORY_HUB_BUILD_PYTHON: python3
+
+jobs:
+  package:
+    name: macOS ${{ matrix.arch }} package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            python-arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+            python-arch: x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.python-arch }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Verify native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: python3 -c "import os, platform; assert platform.machine() == os.environ['EXPECTED_ARCH'], platform.machine()"
+      - name: Build, test, verify signature, and check packaged service
+        run: bash scripts/build_macos.sh
+      - name: Write package checksum
+        working-directory: dist
+        run: shasum -a 256 MemoryHub-macOS-${{ matrix.arch }}.zip > MemoryHub-macOS-${{ matrix.arch }}.zip.sha256
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v7
+        with:
+          name: MemoryHub-macOS-${{ matrix.arch }}
+          path: dist/MemoryHub-macOS-${{ matrix.arch }}.zip*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload self-test report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: macOS-${{ matrix.arch }}-self-test-report
+          path: dist/macos-self-test.json
+          if-no-files-found: ignore
+          retention-days: 14

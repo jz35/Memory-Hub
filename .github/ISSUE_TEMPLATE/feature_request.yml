@@ -1,0 +1,20 @@
+name: "Feature request · 功能建议"
+description: "Describe the workflow you want to improve · 描述想改善的使用场景"
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Which workflow is difficult today? · 当前使用中遇到了什么困难？"
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "What would a successful result look like? · 希望得到什么结果？"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Workarounds and data boundaries · 现有替代方式与数据权限要求"

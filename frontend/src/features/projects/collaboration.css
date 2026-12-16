@@ -1,0 +1,9 @@
+.collaboration {overflow-wrap:anywhere}
+.collaboration summary {cursor:pointer;font-weight:600;padding-block:8px}
+.collaboration fieldset {border:0;min-width:0;margin:0;padding:0}
+.collaboration label,.collaboration .task-row {display:block;margin-block:8px}
+.collaboration textarea,.collaboration select,.collaboration input:not([type=checkbox]) {display:block;width:100%;min-width:0;margin-top:6px}
+.collaboration .form-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.collaboration .task-row {white-space:normal;height:auto;text-align:left;max-width:100%}
+.collaboration .task-text {white-space:pre-wrap}
+.collaboration section,.collaboration h3 {margin-top:16px}

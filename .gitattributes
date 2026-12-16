@@ -1,0 +1,12 @@
+* text=auto
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+src/memory_hub/web_dist/** linguist-generated=true
+frontend/package-lock.json linguist-generated=true
