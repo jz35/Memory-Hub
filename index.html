@@ -7,7 +7,7 @@
 #downloads{margin:48px auto 20px;text-align:left;border-block:1px solid #8884;padding:24px 0}#downloads h2{margin:0}#downloads a,nav a[href^="#"]{text-decoration:underline;text-underline-offset:4px}#downloads select{font:inherit;color:inherit;background:transparent;padding:6px;border-radius:8px;max-width:100%}option{background:Canvas;color:CanvasText}.platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(212px,1fr));gap:12px;margin:20px 0}.platforms div{padding:16px;border:1px solid #8884;border-radius:12px;overflow-wrap:anywhere}.platforms span,.platforms a{display:block;margin-top:8px;font-size:14px}.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}@media(max-width:540px){nav{gap:12px;font-size:14px;flex-wrap:wrap}}
 </style>
 <nav><b>Memory Hub</b><a href="#downloads">Downloads</a><button id="lang">中文</button><a href="https://github.com/jz35/Memory-Hub">GitHub ↗</a></nav>
-<main><small>V0.7.0 · PREVIEW</small><h1>One project. Many agents.</h1>
+<main><small>V0.7.0 · MIT</small><h1>One project. Many agents.</h1>
 <p>Did the team settle on five minutes or ten? Follow a decision across multiple coding agents. Explore synthetic chats without installing anything or connecting an account.</p>
 <a href="demo.html">Open full page ↗</a>
 <iframe title="Memory Hub · Interactive demo" src="demo.html"></iframe><section id="downloads">
@@ -16,20 +16,21 @@
 <div id="state" role="status"></div>
 <div class="platforms"></div>
 <div class="links"><a href="https://github.com/jz35/Memory-Hub/releases">All releases</a>
-<a href="https://github.com/jz35/Memory-Hub/archive/990238ffe62aaa5ba66e7ef8fcf0ef9f9f49f07e.zip">v0.7.0 preview · Source ZIP</a>
+<a href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.7.0.zip">v0.7.0 · Source ZIP</a>
 <a href="https://github.com/jz35/Memory-Hub#demo">Run from source</a></div></section></main>
 <footer><a href="LICENSE">MIT</a><a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></footer>
 <script>
 const button=document.querySelector('button'),els=[button,document.querySelector('h1'),document.querySelector('p'),document.querySelector('main a')],en=els.map(e=>e.textContent),zh=['English','一个项目，多个 Agent。','验证码有效期最终定了五分钟，还是十分钟？在多个编程 Agent 的对话里追溯这次决定。演示使用合成数据，无需安装或登录。','全页体验 ↗'];
 function render(c){document.documentElement.lang=c?'zh-CN':'en';els.forEach((e,i)=>e.textContent=(c?zh:en)[i]);downloads()}
 const root='https://github.com/jz35/Memory-Hub',pick=document.querySelector('select'),grid=document.querySelector('.platforms');
-let releases=[],phase='loading';
+const current={tag_name:'v0.7.0',prerelease:false,assets:['MemoryHub-Windows-x64.zip','MemoryHub-macOS-arm64.zip','MemoryHub-macOS-x86_64.zip','MemoryHub-v0.7.0-Linux-amd64.deb'].flatMap(n=>[n,n+'.sha256']).map(name=>({name,state:'uploaded',browser_download_url:root+'/releases/download/v0.7.0/'+name}))};
+let releases=[current],phase='loading';
 const platforms=[['Windows · x64',/windows.*(?:x64|amd64).*\.(zip|msi|exe)$/i,'windows'],['macOS · Apple Silicon',/macos.*(?:arm64|aarch64).*\.(zip|dmg|pkg)$/i,'macos'],['macOS · Intel',/macos.*(?:x86_64|x64).*\.(zip|dmg|pkg)$/i,'macos'],['Linux · amd64',/linux.*(?:amd64|x64).*\.deb$/i]];
 function downloads(){
  const cn=document.documentElement.lang==='zh-CN',tr=(a,b)=>cn?a:b;
  const title=tr('下载安装包','Downloads');
  document.querySelector('h2').textContent=document.querySelector('nav a').textContent=title;
- document.querySelectorAll('.links a').forEach((a,i)=>a.textContent=(cn?['全部版本','v0.7.0 预览版 · 源码 ZIP','从源码运行']:['All releases','v0.7.0 preview · Source ZIP','Run from source'])[i]);
+ document.querySelectorAll('.links a').forEach((a,i)=>a.textContent=(cn?['全部版本','v0.7.0 · 源码 ZIP','从源码运行']:['All releases','v0.7.0 · Source ZIP','Run from source'])[i]);
  const idx=Math.max(0,pick.selectedIndex);pick.hidden=!releases.length;
  pick.replaceChildren(...releases.map(r=>new Option(r.tag_name+(r.prerelease?tr(' · 预发布',' · Pre-release'):''))));
  pick.selectedIndex=idx;
@@ -48,6 +49,6 @@ function downloads(){
  }
 }
 pick.onchange=downloads;
-fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100',{credentials:'omit',signal:AbortSignal.timeout(9000)}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{releases=rows.filter(r=>!r.draft&&r.assets.some(a=>platforms.some(p=>p[1].test(a.name))));phase='ready';downloads()}).catch(()=>{phase='error';downloads()});
+Promise.resolve().then(()=>fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100',{credentials:'omit',signal:AbortSignal.timeout(9000)})).then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{const available=rows.filter(r=>!r.draft&&r.assets.some(a=>platforms.some(p=>p[1].test(a.name))));if(available.length) releases=available;phase='ready';downloads()}).catch(()=>{phase='error';downloads()});
 button.onclick=()=>render(document.documentElement.lang==='en');render(navigator.language.startsWith('zh'))
 </script></html>
