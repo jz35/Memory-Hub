@@ -1,0 +1,94 @@
+name: Publish verified v0.7.1 packages
+on:
+  push:
+    branches: ['release/v0.7.1']
+    paths: ['.github/workflows/publish-v071.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check all four source runs and verify each installer before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=jz35/Memory-Hub
+          sha=48894ab0951d85b86c6acd9bc44999dd61b1f81b
+          branch=codex/v071-icons
+          mkdir -p packages
+          for id in 49745723704 49745723718 49745723710 49745723695; do
+            for i in {1..160}; do
+              run=$(gh api "repos/$repo/actions/runs/$id")
+              jq -e --arg rev "$sha" --arg ref "$branch" '.head_sha==$rev and .head_branch==$ref and .event=="push"' <<< "$run" >/dev/null
+              if [[ $(jq -r .status <<< "$run") == completed ]]; then break; fi
+              sleep 30
+            done
+            jq -e '.conclusion=="success"' <<< "$run" >/dev/null || { echo "Run $id not successful"; exit 1; }
+          done
+          gh run download 49745723704 -R "$repo" -n MemoryHub-Windows-x64 -D windows
+          gh run download 49745723695 -R "$repo" -n MemoryHub-macOS-arm64 -D arm
+          gh run download 49745723695 -R "$repo" -n MemoryHub-macOS-x86_64 -D intel
+          gh run download 49745723718 -R "$repo" -n linux-amd64 -D linux
+          for file in MemoryHub-Windows-x64.zip MemoryHub-macOS-arm64.zip MemoryHub-macOS-x86_64.zip MemoryHub-v0.7.1-Linux-amd64.deb; do
+            src=$(find windows arm intel linux -type f -name "$file")
+            test -s "$src"
+            test "$(awk 'NR==1{print $1}' "$src.sha256")" = "$(sha256sum "$src" | cut -d ' ' -f1)"
+            cp "$src" packages/
+            (cd packages && sha256sum "$file" > "$file.sha256")
+          done
+      - name: Inspect icons in the assembled installers
+        shell: bash
+        run: |
+          dpkg-deb -x packages/MemoryHub-v0.7.1-Linux-amd64.deb unpacked
+          python3 -m venv check-env
+          check-env/bin/python -m pip install --only-binary=:all: 'Pillow>=11,<13'
+          check-env/bin/python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from io import BytesIO
+          from PIL import Image
+          import struct
+
+          def check(data, size):
+              image = Image.open(BytesIO(data)).convert('RGBA')
+              assert image.size == (size, size), image.size
+              for x, y, value in [(10, 10, 25), (24, 12, 250), (27, 12, 25), (18, 28, 250), (18, 19, 25)]:
+                  pixel = image.getpixel((size*x//36, size*y//36))
+                  assert all(abs(c-value) < 15 for c in pixel[:3]), (x,y,pixel)
+
+          with ZipFile('packages/MemoryHub-Windows-x64.zip') as z:
+              ico = z.read('MemoryHub/_internal/icons/memory-hub.ico')
+              check(ico, 256)
+              count = struct.unpack_from('<H', ico, 4)[0]
+              entries = [struct.unpack_from('<BBHHHII', ico, 6+i*16) for i in range(count)]
+              largest = next(e for e in entries if e[0] == e[1] == 0)
+              length, offset = largest[-2:]
+              assert length > 500 and ico[offset:offset+length] in z.read('MemoryHub/MemoryHub.exe')
+          for arch in ('arm64', 'x86_64'):
+              with ZipFile(f'packages/MemoryHub-macOS-{arch}.zip') as z:
+                  check(z.read('Memory Hub.app/Contents/Resources/memory-hub.icns'), 1024)
+          share = Path('unpacked/usr/share')
+          assert 'Icon=memory-hub' in (share/'applications/memory-hub.desktop').read_text().splitlines()
+          for n in (16,24,32,48,64,128,256,512):
+              data = (share/f'icons/hicolor/{n}x{n}/apps/memory-hub.png').read_bytes()
+              assert Image.open(BytesIO(data)).size == (n,n)
+              if n >= 256:
+                  check(data,n)
+          print('Verified folded M icons in all four packages')
+          PY
+      - name: Publish v0.7.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.7.1 -R jz35/Memory-Hub --target 48894ab0951d85b86c6acd9bc44999dd61b1f81b --title 'Memory Hub v0.7.1' --notes 'The folded M now appears on Windows shortcuts, the executable and system tray, on both macOS builds, and in the Linux launcher. Existing project data stays in its original location.
+
+          Windows x64: extract the ZIP, close Memory Hub and run Install.cmd. macOS: choose arm64 for Apple Silicon or x86_64 for Intel. Linux: install the amd64 DEB tested on Ubuntu 24.04. Verify the matching SHA-256 before installation. No publisher signing or Apple notarization is claimed.
+
+          Windows 程序、快捷方式和托盘、macOS 应用及 Linux 启动器统一使用新版折页 M。升级前请退出旧版，核对安装包的 SHA-256。Windows 用户请完整解压并运行 Install.cmd。
+
+          [Downloads](https://jz35.github.io/Memory-Hub/#downloads) · [Demo](https://jz35.github.io/Memory-Hub/demo.html)' packages/*
