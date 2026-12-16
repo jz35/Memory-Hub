@@ -40,9 +40,15 @@ Memory Hub 在本机按项目整理各个助手的对话。打开原文，就能
 | 让 Agent 查阅项目历史 | 为支持 MCP 的客户端配置 Memory Hub 本地服务。客户端无需提供可采集的日志就能检索已授权的记录。 |
 | 把任务交给另一个 Agent | 单独配置执行器和项目权限。任务执行与审查仍处于实验阶段。 |
 
+## 下载 v0.7.0
+
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-v0.7.0-Linux-amd64.deb)
+
+安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.0)。Linux 包在 Ubuntu 24.04 上验证。
+
 ## 接入自己的项目
 
-1. 桌面安装包发布前，请先按下方说明从源码运行。参阅 [Windows](docs/guide/windows-desktop.md) 或 [macOS](docs/guide/macos-desktop.md) 安装指南。浏览器模式可按下方源码步骤启动。
+1. 安装适合当前系统的版本。参阅 [Windows](docs/guide/windows-desktop.md) 或 [macOS](docs/guide/macos-desktop.md) 安装指南。浏览器模式可按下方源码步骤启动。
 2. 添加项目目录，选择要采集的会话来源。打开一条熟悉的消息，确认它归入了正确的项目。
 3. 在项目设置中预览并应用 MCP 配置。重新加载客户端，在新对话里提问：
 

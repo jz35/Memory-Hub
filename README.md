@@ -40,9 +40,15 @@ Each project can use multiple agents. Choose which capabilities to enable for ea
 | Let an agent search project history | Connect an MCP client to the local Memory Hub server. It can search authorized records even if it doesn't produce logs that Memory Hub can collect. |
 | Delegate work | Configure an executor and project permissions separately. Task execution and review are experimental. |
 
+## Download v0.7.0
+
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.0/MemoryHub-v0.7.0-Linux-amd64.deb)
+
+Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.0) before installing. The Linux package was tested on Ubuntu 24.04.
+
 ## Start with your own project
 
-1. **Start from source** using the instructions below until desktop packages are available. See [Windows](docs/guide/windows-desktop.md) or [macOS](docs/guide/macos-desktop.md). For browser mode, use the source setup below.
+1. **Install the desktop app** for your platform. See [Windows](docs/guide/windows-desktop.md) or [macOS](docs/guide/macos-desktop.md). For browser mode, use the source setup below.
 2. **Add a folder.** Enable the conversation sources you want. Check that a known message appears under the correct project.
 3. **Connect an agent.** Preview the MCP configuration in project settings before applying it. Reload the client, then ask in a new chat:
 

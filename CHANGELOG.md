@@ -2,18 +2,18 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
-## Unreleased · 0.7 development
+## [0.7.0](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.0) · 2026-12-16
 
-- Preview: project-level chats, handoffs and task boards, English and Chinese settings, and per-source controls for custom agents.
-- 开发预览包含项目对话、交接与协作看板，中英文设置和自定义 Agent 采集管理。
+- Project-level chats, handoffs and task boards, English and Chinese settings, and per-source controls for custom agents.
+- 新增项目对话、交接与协作看板，中英文设置和自定义 Agent 采集管理。
 
 - Experimental project-scoped tasks, execution policies, managed file changes, review and single-level delegation.
 - Synthetic connectivity checks for custom CLI and HTTPS chat adapters. These checks alone grant no project access.
 - Bilingual quick start, MIT license and contribution guides.
 
-开发中：按项目授权的任务执行与审查、单层委派，以及自定义适配器连通性自检。正式安装包的功能以对应版本为准。
+实验功能包括按项目授权的任务执行与审查、单层委派，以及自定义适配器连通性自检。正式安装包的功能以对应版本为准。
 
-## [0.6.0](https://github.com/jz35/Memory-Hub/releases/tag/v0.6.0) · 2026-12-05
+## 0.6.0 · 2026-12-05
 
 - Discover Claude Code conversations during project setup.
 - Track handoff status in the desktop interface.
