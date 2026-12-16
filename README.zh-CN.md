@@ -2,9 +2,9 @@
 
 <img src="docs/assets/social-preview-070.png" width="100%" alt="Memory Hub — One project. Many agents.">
 
-**为 Codex、Claude Code 和 Cursor 共享本地项目记忆。**
+**为多 Agent 协作提供本地优先的项目记忆。**
 
-搜索历史对话，回到原文核对决策，把下一步交给另一个 Agent。
+让不同的编程 Agent 共享项目上下文，追溯决策原文，接续彼此的工作。
 
 [![MIT](https://img.shields.io/badge/license-MIT-13795b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
@@ -17,7 +17,7 @@
 
 ## 验证码到底是 5 分钟，还是 10 分钟？
 
-你在 Codex 里把验证码有效期定为 10 分钟，后来又改成 5 分钟，并要求先别上线。Cursor 说代码已经改了。测试跑过了吗？
+你和一个 Agent 把验证码有效期从 10 分钟改成 5 分钟，要求先别上线。另一个 Agent 改好了代码。现在你想知道，谁跑过测试？
 
 Memory Hub 在本机按项目整理各个助手的对话。打开原文，就能核对**需求改了什么、谁提出的、还有哪些结果没验证**。支持模型上下文协议（MCP）的助手也能检索同一批记录。
 
@@ -36,6 +36,17 @@ Memory Hub 在本机按项目整理各个助手的对话。打开原文，就能
 演示来自开发版，使用合成数据。跨平台验收尚未完成，已发布版本请以 [Releases](https://github.com/jz35/Memory-Hub/releases) 为准。
 
 [查看静态截图](docs/assets/workspace-070.png)
+
+## 如何接入你的 Agent
+
+同一个项目可以连接多个 Agent。你可以按需分别开启会话采集、记忆检索和任务执行。
+
+| 想做什么 | 如何接入 |
+| --- | --- |
+| 收集已有对话 | 选择内置会话来源。目前包括 Codex、Claude Code 和 Cursor。 |
+| 接入其他 Agent | 在项目的 `··· → 工具接入 → 添加 Agent` 中配置 JSONL 日志目录和字段映射。预览消息，确认可见内容和项目归属后启用。其他日志格式需要先转换。 |
+| 让 Agent 查阅项目历史 | 为支持 MCP 的客户端配置 Memory Hub 本地服务。客户端无需提供可采集的日志就能检索已授权的记录。 |
+| 把任务交给另一个 Agent | 单独配置执行器和项目权限。任务执行与审查仍处于实验阶段。 |
 
 ## 接入自己的项目
 
@@ -80,7 +91,7 @@ flowchart TD
   R <--> D["已配对设备"]
 ```
 
-**兼容性。** 项目内置 Codex、Cursor 和 Claude Code 会话接入。自动发现取决于客户端版本和本地日志格式。MCP 检索和任务执行需分别配置。0.7 开发分支增加了实验性的任务执行与审查，已发布功能见[更新日志](CHANGELOG.md)。
+自动发现取决于客户端版本和日志格式。各版本的功能见[更新日志](CHANGELOG.md)。
 
 **隐私。** 本地采集和搜索无需开启同步。同步服务器可以读取选中的记录。Agent 可能将检索到的内容和任务数据发送给模型提供商。启用前请阅读[数据边界说明](SECURITY.md)。
 

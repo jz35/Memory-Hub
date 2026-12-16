@@ -2,9 +2,9 @@
 
 <img src="docs/assets/social-preview-070.png" width="100%" alt="Memory Hub — One project. Many agents.">
 
-**Local-first memory for Codex, Claude Code and Cursor.**
+**Local-first project memory for teams of AI agents.**
 
-Search past conversations, verify decisions at the source, and hand off the next step.
+Give your coding agents a shared project history. Trace decisions to their sources and hand work from one agent to the next.
 
 [![MIT](https://img.shields.io/badge/license-MIT-13795b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
@@ -17,7 +17,7 @@ Search past conversations, verify decisions at the source, and hand off the next
 
 ## Was it five minutes or ten?
 
-You agreed on a ten-minute verification code in Codex. Later you changed it to five minutes and paused the rollout. Cursor says the code changed. Did anyone run the tests?
+You shortened the verification code lifetime from ten minutes to five with one agent. Another changed the code. The rollout is on hold. Did anyone run the tests?
 
 Memory Hub indexes conversations by project on your machine. Open the original messages to see **what changed, who asked for it, and what still needs verification**. A compatible agent can retrieve those same sources through the Model Context Protocol (MCP).
 
@@ -36,6 +36,17 @@ Open a project to browse chats, handoffs and its task board. Use the project's `
 This development preview uses synthetic data. Cross-platform validation is pending. See [Releases](https://github.com/jz35/Memory-Hub/releases) for published builds.
 
 [View a still screenshot](docs/assets/workspace-070.png)
+
+## Connect your agents
+
+Each project can use multiple agents. Choose which capabilities to enable for each one.
+
+| Goal | Connection |
+| --- | --- |
+| Collect existing chats | Choose a built-in conversation source. Current integrations include Codex, Claude Code and Cursor. |
+| Add another agent | Open the project's `··· → Tools → Add agent`. Configure a JSONL log folder and field mapping. Preview the messages and check visibility and project assignment before enabling collection. Convert other formats to JSONL first. |
+| Let an agent search project history | Connect an MCP client to the local Memory Hub server. It can search authorized records even if it doesn't produce logs that Memory Hub can collect. |
+| Delegate work | Configure an executor and project permissions separately. Task execution and review are experimental. |
 
 ## Start with your own project
 
@@ -80,7 +91,7 @@ flowchart TD
   R <--> D["Paired devices"]
 ```
 
-**Compatibility.** Codex, Cursor and Claude Code have built-in conversation integrations. Log discovery depends on client version and local format. MCP recall and task execution have separate requirements. The 0.7 development branch adds experimental task execution and review. See the [changelog](CHANGELOG.md) for release boundaries.
+Automatic discovery depends on the client version and log format. See the [changelog](CHANGELOG.md) for release details.
 
 **Privacy.** Local collection and search work without sync. Your sync server can read selected records. Agents may send retrieved content and task data to their model providers. Review [data boundaries](SECURITY.md) before enabling either feature.
 
