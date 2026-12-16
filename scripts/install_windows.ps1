@@ -99,15 +99,55 @@ $Exe = Join-Path $InstallDir 'MemoryHub.exe'
 # as escapes. Double only a trailing run so C:\Memory Data\ stays one argument.
 $QuotedData = $DataDir -replace '(\\+)$', '$1$1'
 $Arguments = '--data-dir "{0}"' -f $QuotedData
-$Shell = New-Object -ComObject WScript.Shell
+# Use the Unicode shell link API even when the Windows ANSI code page
+# cannot represent the installation directory.
+if (-not ('MemoryHubShellLink' -as [type])) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public static class MemoryHubShellLink {
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink {}
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW {
+        void GetPath(IntPtr path, int capacity, IntPtr data, uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription(IntPtr text, int capacity);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetWorkingDirectory(IntPtr path, int capacity);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string path);
+        void GetArguments(IntPtr text, int capacity);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetHotkey(out ushort key);
+        void SetHotkey(ushort key);
+        void GetShowCmd(out int cmd);
+        void SetShowCmd(int cmd);
+        void GetIconLocation(IntPtr path, int capacity, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+    public static void Save(string file, string target, string args, string directory) {
+        var link = (IShellLinkW)new ShellLink();
+        try {
+            link.SetPath(target);
+            link.SetArguments(args);
+            link.SetWorkingDirectory(directory);
+            link.SetDescription("Memory Hub - local cross-tool memory");
+            ((IPersistFile)link).Save(file, true);
+        } finally { Marshal.FinalReleaseComObject(link); }
+    }
+}
+'@
+}
 foreach ($Folder in @($DesktopDir, $StartMenuDir)) {
     New-Item -ItemType Directory -Path $Folder -Force | Out-Null
-    $Shortcut = $Shell.CreateShortcut((Join-Path $Folder 'Memory Hub.lnk'))
-    $Shortcut.TargetPath = $Exe
-    $Shortcut.Arguments = $Arguments
-    $Shortcut.WorkingDirectory = $InstallDir
-    $Shortcut.Description = 'Memory Hub - local cross-tool memory'
-    $Shortcut.Save()
+    [MemoryHubShellLink]::Save((Join-Path $Folder 'Memory Hub.lnk'), $Exe, $Arguments, $InstallDir)
 }
 Write-Host "Installed: $Exe"
 Write-Host "Data directory: $DataDir"
