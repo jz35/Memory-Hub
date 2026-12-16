@@ -29,13 +29,20 @@ Memory Hub indexes conversations by project on your machine. Open the original m
 
 ## v0.7.0 development preview
 
-![v0.7.0 preview of chats, handoffs, the task board and settings](docs/assets/workspace-070.gif)
+[![Project workspace preview](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
 
 Open a project to browse chats, handoffs and its task board. Use the project's `···` menu to connect tools. Change language and appearance in Settings.
 
 This development preview uses synthetic data. Cross-platform validation is pending. See [Releases](https://github.com/jz35/Memory-Hub/releases) for published builds.
 
-[View a still screenshot](docs/assets/workspace-070.png)
+[Open interactive demo](https://jz35.github.io/Memory-Hub/demo.html) · [View full resolution](docs/assets/workspace-070.png)
+
+<details>
+<summary>Watch the animated tour</summary>
+
+![v0.7.0 preview of chats, handoffs, the task board and settings](docs/assets/workspace-070.gif)
+
+</details>
 
 ## Connect your agents
 

@@ -29,13 +29,20 @@ Memory Hub 在本机按项目整理各个助手的对话。打开原文，就能
 
 ## v0.7.0 开发预览
 
-![v0.7.0 项目对话、交接、协作看板和设置演示](docs/assets/workspace-070.gif)
+[![项目工作区高清预览](docs/assets/workspace-070.png)](https://jz35.github.io/Memory-Hub/demo.html)
 
 在项目里查看对话、交接和协作看板。通过项目旁的 `···` 管理工具接入，在设置里切换中英文和主题。
 
 演示来自开发版，使用合成数据。跨平台验收尚未完成，已发布版本请以 [Releases](https://github.com/jz35/Memory-Hub/releases) 为准。
 
-[查看静态截图](docs/assets/workspace-070.png)
+[打开交互演示](https://jz35.github.io/Memory-Hub/demo.html) · [查看高清原图](docs/assets/workspace-070.png)
+
+<details>
+<summary>观看操作动图</summary>
+
+![v0.7.0 项目对话、交接、协作看板和设置演示](docs/assets/workspace-070.gif)
+
+</details>
 
 ## 如何接入你的 Agent
 
