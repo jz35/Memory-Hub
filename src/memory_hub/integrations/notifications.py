@@ -1,13 +1,16 @@
 """Durable at-most-once desktop signals. Never put credentials or Worker output on the lock screen."""
 
+from functools import partial
 import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event
+import time
 from .delivery.base import DeliveryAdapter
 
 
-def desktop_notice(message):
+def desktop_notice(message, *, stopping):
     options = {}
     if sys.platform == "win32":
         exe = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -36,21 +39,32 @@ $xml.GetElementsByTagName('text').Item(1).InnerText=$env:MH_NOTICE
         ]
     else:
         command = ["/usr/bin/notify-send", "Memory Hub", message]
-    subprocess.run(
+    if stopping.is_set():
+        raise InterruptedError
+    with subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        timeout=5,
-        check=True,
         **options,
-    )
+    ) as process:
+        deadline = time.monotonic() + 5
+        while process.poll() is None:
+            if stopping.wait(0.1):
+                process.terminate()
+                raise InterruptedError
+            if time.monotonic() >= deadline:
+                process.kill()
+                raise TimeoutError
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command)
 
 
 class NotificationService:
-    def __init__(self, store, send=desktop_notice, delivery: DeliveryAdapter | None = None):
+    def __init__(self, store, send=None, delivery: DeliveryAdapter | None = None):
         self.c = store
-        self.send = send
+        self.stopping = Event()
+        self.send = send or partial(desktop_notice, stopping=self.stopping)
         self.delivery = delivery
 
     @staticmethod
@@ -81,6 +95,8 @@ class NotificationService:
 
     def scan(self):
         for row in self.c.notice_candidates():
+            if self.stopping.is_set():
+                return
             p, key = row["project_id"], row["id"]
             marker = f"{key}:{row['state_version']}"
             try:

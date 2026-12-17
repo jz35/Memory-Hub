@@ -80,6 +80,7 @@ class CollaborationLoop:
     def request_stop(self):
         self.closing.set()
         self.review_cancel.set()
+        self.notifications.stopping.set()
         if self.monitor:
             with self.c.listener_lock:
                 self.c.commit_hooks.discard(self.wake)
