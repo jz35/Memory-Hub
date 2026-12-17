@@ -122,7 +122,7 @@ class SystemTray:
                 pystray.MenuItem('重新登录', lambda: app.relogin()),
                 pystray.MenuItem('打开数据目录', lambda: app.open_data_dir()),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem('退出 Memory Hub', lambda: app.quit()),
+                pystray.MenuItem('退出 Memory Hub', lambda: app.request_quit()),
             ))
 
     def start(self):
@@ -173,6 +173,7 @@ class DesktopApp:
         self.tray_ready = False
         self.exiting = False
         self._tray_started = False
+        self._quit_lock = threading.Lock()
 
     def show(self):
         if self.window and not self.exiting:
@@ -196,15 +197,64 @@ class DesktopApp:
     def open_data_dir(self):
         self.platform.open_directory(self.service.config.data_dir)
 
+    def _progress(self, seconds, phase):
+        if not self.window:
+            return
+        try:
+            if seconds == 1:
+                self.platform.show_window(self.window)
+                self.window.run_js("""
+                    const progress = document.createElement('dialog');
+                    progress.textContent = '正在退出 Memory Hub，请稍候…';
+                    document.body.append(progress);
+                    progress.showModal();
+                    progress.addEventListener('cancel', event => event.preventDefault());
+                """)
+            if seconds >= 5:
+                notice = '，诊断信息已写入 logs/desktop.log' if seconds >= 15 else ''
+                self.window.set_title(f'Memory Hub · 正在{phase}，已等待 {seconds} 秒{notice}')
+        except Exception as exc:
+            LOG.warning('Exit progress unavailable: %s', type(exc).__name__)
+
+    def stop_for_exit(self):
+        if not self.service.approve_exit(self.platform.confirm_exit):
+            self.exiting = False
+            return False
+        self.service.progress = self._progress
+        self.service.stop()
+        return True
+
+    def request_quit(self):
+        threading.Thread(target=self.quit, name='memory-hub-exit', daemon=True).start()
+
     def quit(self):
-        self.exiting = True
-        if self.window:
-            self.window.destroy()
+        with self._quit_lock:
+            if self.exiting:
+                return
+            self.exiting = True
+        try:
+            if self.platform.uses_tray or self.reopen_ready:
+                if not self.stop_for_exit():
+                    return
+            if self.window:
+                self.window.destroy()
+        except Exception as exc:
+            self.exiting = False
+            LOG.error('Exit failed: %s', type(exc).__name__)
+            self.show_error('退出失败，请重试并检查 logs/desktop.log。')
 
     def on_closing(self):
-        if (self.tray_ready or self.reopen_ready) and not self.exiting:
+        if self.exiting:
+            return not self.service.owned
+        if self.tray_ready or self.reopen_ready:
             self.window.hide()
             return False
+        if self.platform.uses_tray:
+            if sys.platform == 'win32' and getattr(self.window, 'native', None) is not None:
+                self.request_quit()
+                return False
+            self.exiting = True
+            return self.stop_for_exit()
         self.exiting = True
         return True
 

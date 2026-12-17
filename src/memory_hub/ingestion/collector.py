@@ -23,11 +23,13 @@ from .task_sessions import route, link_source_event
 MACOS_RESCAN_SECONDS = 10
 
 
-def prefix_hash(path, count, *, opener=None):
+def prefix_hash(path, count, stop=None, *, opener=None):
     digest = hashlib.sha256()
     with (opener() if opener else Path(path).open("rb")) as f:
         remaining = count
         while remaining:
+            if stop and stop.is_set():
+                raise InterruptedError("collection stopped")
             piece = f.read(min(65536, remaining))
             if not piece:
                 break
@@ -45,6 +47,8 @@ class Collector:
 
     def scan_once(self):
         more = False
+        if self.stop.is_set():
+            return False
         if self.scout:
             try:
                 self.scout.scan()
@@ -58,6 +62,8 @@ class Collector:
                     sources.append(discovered)
                     seen.add((discovered.tool, str(Path(discovered.path).resolve())))
         for source in sources:
+            if self.stop.is_set():
+                return False
             if not source.enabled:
                 continue
             root = Path(source.path).resolve()
@@ -80,6 +86,8 @@ class Collector:
                 self.store.ingest.clear_diagnostic(str(root), detail="source does not exist")
             count = 0
             for path in self._iter_logs(source, root, archive):
+                if self.stop.is_set():
+                    return False
                 count += 1
                 if count > 10000:
                     self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
@@ -89,17 +97,20 @@ class Collector:
                 except FileNotFoundError:
                     self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
                 except Exception as exc:
+                    if self.stop.is_set() and isinstance(exc, InterruptedError):
+                        return False
                     self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
         return more
 
-    @staticmethod
-    def _iter_logs(source, root, archive):
+    def _iter_logs(self, source, root, archive):
         if root.is_file() or archive is not None:
             yield root
             return
         if not root.is_dir():
             return
         for path in root.rglob("*"):
+            if self.stop.is_set():
+                return
             if path.is_symlink():
                 continue
             if source.tool == "codex" and path.name.endswith(".jsonl.zst"):
@@ -177,8 +188,8 @@ class Collector:
 
         def current_prefix(count):
             if compressed or source.custom_spec:
-                return prefix_hash(path, count, opener=open_log)
-            return prefix_hash(path, count)
+                return prefix_hash(path, count, self.stop, opener=open_log)
+            return prefix_hash(path, count, self.stop)
 
         key = self.key(source, path)
         cp = self.store.checkpoint(key)
@@ -216,7 +227,7 @@ class Collector:
             if container_matches or not offset:
                 rewritten = False
             else:
-                digest, complete = prefix_digest(open_log, offset)
+                digest, complete = prefix_digest(open_log, offset, self.stop)
                 rewritten = bool(cp) and (not complete or digest != cp.get("prefix_hash"))
         else:
             rewritten = bool(cp) and (
@@ -269,6 +280,8 @@ class Collector:
             self.check_boundary(source, path)
             remaining = offset
             while remaining:
+                if self.stop.is_set():
+                    return
                 piece = f.read(min(65536, remaining))
                 if not piece:
                     raise ValueError("source shortened during read; retry next scan")
@@ -277,6 +290,8 @@ class Collector:
             if offset and consumed.hexdigest() != cp.get("prefix_hash"):
                 raise ValueError("consumed prefix changed during read; retry source validation")
             while end - offset < 512 * 1024:
+                if self.stop.is_set():
+                    return
                 start = f.tell()
                 raw = f.readline(self.record_limit + 1)
                 if not raw:
@@ -425,7 +440,7 @@ class Collector:
         )
 
     def _refresh_stable(self, source, key, checkpoint, path, anchor):
-        if prefix_hash(path, anchor["offset"]) == anchor["hash"]:
+        if prefix_hash(path, anchor["offset"], self.stop) == anchor["hash"]:
             return True
         with self.store.transaction():
             self.store.save_checkpoint(key, {**checkpoint, "quarantined": True})
@@ -570,7 +585,7 @@ class Collector:
 
     async def _scan(self):
         async with self._scan_lock:
-            while True:
+            while not self.stop.is_set():
                 more = await asyncio.to_thread(self.scan_once)
                 if not more or self.stop.is_set():
                     break

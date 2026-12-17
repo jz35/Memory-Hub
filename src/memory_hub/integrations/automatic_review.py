@@ -116,11 +116,15 @@ class AutomaticReview:
     def __init__(self, loop, reviewer, clock=time.time):
         self.loop, self.c, self.reviewer = loop, loop.c, reviewer
         self.clock = clock
+        self.paused = False
 
     def step(self, cancel):
         if cancel.is_set():
             return
-        job = claim(self.c, self.clock)
+        with self.c.store.lock:
+            if self.paused or cancel.is_set():
+                return
+            job = claim(self.c, self.clock)
         if not job:
             return
         task, lease = job

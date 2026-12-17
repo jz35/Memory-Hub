@@ -299,3 +299,77 @@ def test_headless_loopback_checks_never_load_system_tls_certificates(tmp_path, m
     assert self_test(report) == 0, report.read_text(encoding='utf-8')
     result = json.loads(report.read_text(encoding='utf-8'))
     assert result['passed'] is True and 'mcp_transport' in result['checks']
+
+
+def test_exit_decision_preserves_running_agent_until_confirmed(tmp_path):
+    from contextlib import closing
+    from memory_hub.storage.store import HubStore
+
+    config = config_at(tmp_path)
+    service = desktop_service.DesktopService(config)
+    service.start()
+    try:
+        runtime = service._state.runtime
+        store = runtime.store
+        project = store.create_project("Exit", [str(tmp_path)])
+        handoff = store.create_handoff(project, "Review", "", [], [], "codex")["id"]
+        run, _ = store.agent_runs.create(project, handoff, str(tmp_path), "exit")
+        assert store.agent_runs.claim(run["id"])
+
+        def cancel_exit():
+            assert runtime.agent_worker.paused
+            assert runtime.collaboration_worker.paused
+            assert runtime.collaboration_loop.reviewer.paused
+            assert not runtime.collector.stop.is_set()
+            assert store.agent_runs.get(project, run["id"])["status"] == "running"
+            return False
+
+        assert not service.approve_exit(cancel_exit)
+        assert not runtime.agent_worker.paused
+        assert not runtime.collaboration_worker.paused
+        assert not runtime.collaboration_loop.reviewer.paused
+        assert service.admin_request("ready")
+        assert service.approve_exit(lambda: True)
+    finally:
+        service.stop()
+    with closing(HubStore(config.db_path)) as reopened:
+        assert reopened.agent_runs.get(project, run["id"])["status"] == "interrupted"
+
+
+def test_exit_wakes_long_mcp_wait_and_releases_port(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    import httpx
+    from memory_hub.collaboration_models import LeadRef, TaskSpec
+    from tests.storage.test_collaboration import setup_project
+
+    config = config_at(tmp_path)
+    service = desktop_service.DesktopService(config)
+    service.start()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            runtime = service._state.runtime
+            project, _ = setup_project(runtime.store, tmp_path / "project")
+            spec = TaskSpec("inspect", "report", "fake", ("src/a.py",), ("test",), LeadRef("codex"), 1)
+            task = runtime.store.collaboration.create_task(project, spec, "wait")
+            arguments = dict(project_id=project, task_id=task["id"], expected_version=task["state_version"], timeout_s=60)
+            response = pool.submit(
+                httpx.post, f"http://127.0.0.1:{config.port}/mcp",
+                headers={"Authorization": "Bearer " + config.read_token, "Accept": "application/json, text/event-stream"},
+                json=dict(jsonrpc="2.0", id=1, method="tools/call", params=dict(name="wait_task", arguments=arguments)),
+                trust_env=False, timeout=10,
+            )
+            deadline = time.monotonic() + 5
+            while not runtime.collaboration_loop.waiters and time.monotonic() < deadline and not response.done():
+                time.sleep(.01)
+            assert runtime.collaboration_loop.waiters
+            assert service.approve_exit(lambda: pytest.fail("proposed task should not prompt"))
+            started = time.monotonic()
+            service.stop()
+            assert time.monotonic() - started < 3
+            result = response.result().json()["result"]
+            assert json.loads(result["content"][0]["text"])["timed_out"]
+            service.start()
+            assert service.admin_request("ready")
+        finally:
+            service.stop()

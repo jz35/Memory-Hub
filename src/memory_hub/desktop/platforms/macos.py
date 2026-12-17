@@ -89,6 +89,28 @@ class MacPlatform:
         backend.BrowserView.AppDelegate = MemoryHubApplicationDelegate
         app.reopen_ready = True
 
+    def confirm_exit(self):
+        from AppKit import NSAlert, NSAlertSecondButtonReturn, NSThread
+        if not NSThread.isMainThread():
+            done = threading.Event()
+            result = []
+
+            def ask():
+                try:
+                    result.append(self.confirm_exit())
+                finally:
+                    done.set()
+
+            self.dispatch(ask)
+            done.wait()
+            return bool(result and result[0])
+        alert = NSAlert.alloc().init()
+        alert.setMessageText_('仍有 Agent 任务正在运行')
+        alert.setInformativeText_('退出将中断执行或审查，已保存的记录会保留。')
+        alert.addButtonWithTitle_('取消').setKeyEquivalent_('\r')
+        alert.addButtonWithTitle_('停止任务并退出')
+        return alert.runModal() == NSAlertSecondButtonReturn
+
     def terminate(self, app, sender):
         """Defer Cocoa termination until the owned service has actually stopped.
 
@@ -101,7 +123,9 @@ class MacPlatform:
 
         def stop():
             try:
-                app.service.stop()
+                if not app.stop_for_exit():
+                    self.dispatch(sender.replyToApplicationShouldTerminate_, False)
+                    return
                 if app.activation:
                     app.activation.close()
             except Exception:

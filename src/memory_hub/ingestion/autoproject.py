@@ -131,11 +131,15 @@ class ProjectScout:
             roots = [Path(r) for r in self.config.auto_roots if Path(r).is_dir()]
             for (path,) in self.store.db.execute(
                     "SELECT DISTINCT path FROM scout_seen WHERE key LIKE 'codex:%' AND path!=''").fetchall():
+                if self.discovery.stopping:
+                    return
                 pid = self._owner(path, roots)
                 if pid:
                     self._codex_source(pid)
             for key, path in self.store.db.execute(
                     "SELECT key,path FROM scout_seen WHERE key LIKE 'cursor:%' AND path!=''").fetchall():
+                if self.discovery.stopping:
+                    return
                 pid = self._owner(path, roots)
                 if pid:
                     self._cursor_source(pid, key.split(":", 1)[1])
@@ -150,6 +154,8 @@ class ProjectScout:
         added = 0
         with self.store.transaction():
             for path in DiscoveryManager.files(root.resolve()):
+                if self.discovery.stopping:
+                    return
                 key = "codex:" + str(path)
                 if path.suffix != ".jsonl" or key in known:
                     continue
@@ -168,6 +174,8 @@ class ProjectScout:
         known = {r[0] for r in self.store.db.execute("SELECT key FROM scout_seen WHERE key LIKE 'cursor:%'")}
         with self.store.transaction():
             for entry in os.scandir(root):
+                if self.discovery.stopping:
+                    return
                 key = "cursor:" + entry.name
                 if key in known or not _plain_directory(Path(entry.path) / "agent-transcripts"):
                     continue

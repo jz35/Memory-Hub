@@ -29,6 +29,36 @@ class Runtime:
     collaboration_worker: object | None = None
     collaboration_loop: object | None = None
 
+    def _pause_claims(self, paused):
+        self.agent_worker.paused = paused
+        self.collaboration_worker.paused = paused
+        self.collaboration_loop.reviewer.paused = paused
+
+    def pause_agents(self):
+        # Serialize the snapshot with all three claim paths.
+        with self.store.lock:
+            active = self.store.db.execute("""
+                SELECT EXISTS(SELECT 1 FROM agent_runs WHERE status IN ('queued','running'))
+                    OR EXISTS(SELECT 1 FROM collaboration_tasks
+                              WHERE execution_state IN ('claimed','running') AND owner_epoch=?)
+                    OR EXISTS(SELECT 1 FROM collaboration_review_jobs WHERE phase='running')
+            """, (self.collaboration_worker.epoch,)).fetchone()[0]
+            self._pause_claims(True)
+            return bool(active)
+
+    def resume_agents(self):
+        with self.store.lock:
+            self._pause_claims(False)
+
+    def request_stop(self):
+        self.discovery.stopping = True
+        self.collector.stop.set()
+        self.collaboration_loop.request_stop()
+        self.collaboration_worker.request_stop()
+        if self.sync.worker:
+            self.sync.worker.request_stop()
+        self.agent_worker.request_stop()
+
 
 @dataclass
 class RuntimeSlot:
