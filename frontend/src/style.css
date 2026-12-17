@@ -75,6 +75,34 @@ input, select, textarea {
   background: var(--paper);
   caret-color: var(--accent);
 }
+@supports not (appearance: base-select) {
+  select {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 30px;
+    --select-padding: 0 22px 0 9px;
+    padding: var(--select-padding);
+    border-color: light-dark(#dedede, #484848);
+    border-radius: var(--radius);
+    background-color: var(--paper);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23808080' stroke-width='1.4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .filter-row select:has(option:checked:not(:first-child)) {
+    background-color: var(--accent-soft);
+    color: var(--ink);
+  }
+  select:enabled:hover {
+    border-color: var(--accent-border);
+    background-color: var(--hover);
+    color: var(--ink);
+  }
+  select:disabled { cursor: default; opacity: 0.6; }
+  select:focus-visible { border-color: var(--accent); }
+}
 /* Native popups can inherit a dark OS surface from transparent filters. */
 select option, select optgroup {
   color: var(--ink);
@@ -254,7 +282,7 @@ time, .counter, .list-caption { font-variant-numeric: tabular-nums; }
   font-size: 12.5px;
   font-weight: 400;
 }
-.appearance-setting select { padding: 4px 8px; font-size: inherit; }
+.appearance-setting select { padding: var(--select-padding, 4px 8px); font-size: inherit; }
 .new-project {
   display: flex;
   align-items: center;
@@ -449,36 +477,16 @@ time, .counter, .list-caption { font-variant-numeric: tabular-nums; }
   flex: 1;
   min-width: 82px;
   max-width: 50%;
-  padding: 5px 6px;
-  border-color: transparent;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  background: transparent;
   font-size: 12px;
-}
-@supports not (appearance: base-select) {
-  .filter-row select {
-    -webkit-appearance: none;
-    appearance: none;
-    height: 30px;
-    padding: 0 22px 0 9px;
-    border-color: light-dark(#dedede, #484848);
-    border-radius: var(--radius);
-    background-color: var(--paper);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23808080' stroke-width='1.4'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 9px center;
-    text-overflow: ellipsis;
-    cursor: pointer;
-  }
-  .filter-row select:has(option:checked:not(:first-child)) {
-    background-color: var(--accent-soft);
-    color: var(--ink);
-  }
-  .filter-row select:hover { border-color: var(--accent-border); }
-  .filter-row select:focus-visible { border-color: var(--accent); }
+  color: var(--muted);
 }
 @supports (appearance: base-select) {
+  .filter-row select {
+    padding: 5px 6px;
+    border-color: transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+  }
   .filter-row select, .filter-row select::picker(select) { appearance: base-select; }
   .filter-row select::picker(select) {
     background: var(--paper);
@@ -491,8 +499,8 @@ time, .counter, .list-caption { font-variant-numeric: tabular-nums; }
   .filter-row option { padding: 6px 9px; border-radius: 4px; }
   .filter-row option:checked { background: var(--selected); color: var(--selected-ink); }
   .filter-row option:hover, .filter-row option:focus-visible { background: var(--hover); }
+  .filter-row select:hover { background: var(--hover); color: var(--ink); }
 }
-.filter-row select:hover { background-color: var(--hover); color: var(--ink); }
 .list-caption {
   display: flex;
   justify-content: space-between;
@@ -626,7 +634,7 @@ time, .counter, .list-caption { font-variant-numeric: tabular-nums; }
 .message summary { width: fit-content; cursor: pointer; padding: 4px 0; }
 .message details p { margin: 8px 0; font-size: 11.5px; line-height: 1.75; overflow-wrap: anywhere; }
 .message details code { display: block; margin-top: 8px; font-size: 11px; }
-.message details select { max-width: 100%; margin-left: 12px; font-size: 11.5px; padding: 5px 8px; }
+.message details select { max-width: 100%; margin-left: 12px; font-size: 11.5px; padding: var(--select-padding, 5px 8px); }
 .reader-more { flex-shrink: 0; padding: 0 28px 16px; }
 .reader-empty {
   display: flex;
@@ -866,7 +874,7 @@ input[type="checkbox"]:disabled { opacity: .55; cursor: not-allowed; }
 .topic-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .topic-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .topic-row small { display: block; margin-top: 4px; font-size: 11.5px; }
-.topic-row select { max-width: 160px; padding: 6px 8px; font-size: 12px; }
+.topic-row select { max-width: 160px; padding: var(--select-padding, 6px 8px); font-size: 12px; }
 
 /* Project Overview */
 .project-overview { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
@@ -978,7 +986,7 @@ input[type="checkbox"]:disabled { opacity: .55; cursor: not-allowed; }
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
 }
-.handoff-list-controls select { flex: 1; padding: 7px 10px; font-size: 12.5px; }
+.handoff-list-controls select { flex: 1; padding: var(--select-padding, 7px 10px); font-size: 12.5px; }
 .handoff-list > p { padding: 12px 16px; margin: 0; }
 .handoff-list .session-card { border-radius: 0; border-bottom: 1px solid var(--line); }
 .handoff-list .session-card small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
