@@ -44,11 +44,11 @@ Each project can use multiple agents. Choose which capabilities to enable for ea
 | Let an agent search project history | Connect an MCP client to the local Memory Hub server. It can search authorized records even if it doesn't produce logs that Memory Hub can collect. |
 | Delegate work | Configure an executor and project permissions separately. Task execution and review are experimental. |
 
-## Download v0.7.1
+## Download v0.7.2
 
-[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.1/MemoryHub-v0.7.1-Linux-amd64.deb)
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-v0.7.2-Linux-amd64.deb)
 
-Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.1) before installing. The Linux package was tested on Ubuntu 24.04.
+Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.2) before installing. The Linux package was tested on Ubuntu 24.04.
 
 ## Start with your own project
 

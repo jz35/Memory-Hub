@@ -2,6 +2,16 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
+## [0.7.2](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.2) · 2026-12-17
+
+- macOS and Windows now ask before interrupting active Agent work. Cancel to keep tasks running. Confirm to stop collection, sync and long MCP waits before closing the database.
+- Desktop notifications no longer hold up shutdown. Slow exits show progress and record timing details in `logs/desktop.log`.
+- macOS dropdowns now use consistent borders, rounded corners and a single arrow across the app.
+
+- macOS 和 Windows 退出前会询问是否中断运行中的 Agent 任务。取消后任务继续运行，确认后应用停止采集、同步和 MCP 长时间等待，再关闭数据库。
+- 退出时会中止仍在发送的桌面通知。退出较慢时显示进度，并在 `logs/desktop.log` 中记录各阶段耗时。
+- macOS 各页面的下拉框统一使用细边框、圆角和单个下箭头。
+
 ## [0.7.1](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.1) · 2026-12-16
 
 - Use the folded M for the Windows executable, shortcuts and tray, both macOS builds and the Linux launcher. Windows now includes icons up to 256 px.
