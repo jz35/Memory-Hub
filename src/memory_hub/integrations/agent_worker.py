@@ -18,6 +18,7 @@ class AgentWorker:
         self._pending = {}
         self._lock = RLock()
         self._closed = False
+        self.paused = False
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="memory-hub-agent")
         self.runs.interrupt_unfinished()
 
@@ -39,6 +40,8 @@ class AgentWorker:
             if self._closed:
                 raise ValueError("delegation worker is shutting down")
             with self.store.lock:
+                if self.paused:
+                    raise ValueError("delegation paused during exit")
                 project_id, root = self._project(project_path)
                 if expected_project is not None and project_id != expected_project:
                     raise ValueError("execution belongs to a different project")
@@ -76,7 +79,7 @@ class AgentWorker:
         while True:
             row = self.runs.get(project_id, run_id)
             remaining = deadline - clock()
-            if row["status"] not in ACTIVE or remaining <= 0:
+            if self._closed or row["status"] not in ACTIVE or remaining <= 0:
                 return row
             await asyncio.sleep(min(0.2, remaining))
 
@@ -111,10 +114,13 @@ class AgentWorker:
             with self._lock:
                 self._pending.pop(run_id, None)
 
-    def close(self):
+    def request_stop(self):
         with self._lock:
             self._closed = True
             for event in self._pending.values():
                 event.set()
+
+    def close(self):
+        self.request_stop()
         self._executor.shutdown(wait=True, cancel_futures=True)
         self.runs.interrupt_unfinished()

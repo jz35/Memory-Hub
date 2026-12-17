@@ -16,12 +16,38 @@ class WindowsPlatform:
     menu_title = 'Memory Hub'
 
     def prepare(self, app, webview):
-        pass  # WebView2 preflight is performed by the Windows entry point.
+        def system_close(sender, event):
+            if str(event.CloseReason) != 'WindowsShutDown' or not app.tray_ready:
+                return
+            if app.exiting:
+                event.Cancel = app.service.owned
+                return
+            event.Cancel = True
+            app.exiting = True
+            try:
+                if app.service.approve_exit(self.confirm_exit):
+                    app.service.stop()
+                    event.Cancel = False
+            finally:
+                if event.Cancel:
+                    app.exiting = False
+
+        self.system_close = system_close
+
+    def confirm_exit(self):
+        # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND
+        return ctypes.windll.user32.MessageBoxW(
+            None, '仍有 Agent 任务正在运行。退出将中断执行或审查，已保存的记录会保留。是否停止任务并退出？',
+            'Memory Hub', 0x10134,
+        ) == 6
 
     def style_window(self, window):
         if sys.platform != 'win32':
             return
         native = getattr(window, 'native', None)
+        if native is not None and not getattr(self, '_close_registered', False):
+            native.FormClosing += self.system_close
+            self._close_registered = True
         handle = getattr(native, 'Handle', None)
         if handle is None:
             return

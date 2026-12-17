@@ -1,6 +1,8 @@
 """Assemble the local authenticated service from auth, MCP, admin and browser routes."""
 
 import asyncio
+import logging
+import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
@@ -38,6 +40,9 @@ from .read import read_store
 from .web import BrowserSessions, routes as browser_routes
 
 __all__ = ["LocalAuth", "create_app"]
+
+shutdown_log = logging.getLogger(__name__ + ".shutdown")
+shutdown_log.setLevel(logging.INFO)
 
 
 def create_app(config, *, delivery=None):
@@ -100,7 +105,20 @@ def create_app(config, *, delivery=None):
         async with AsyncExitStack() as cleanup:
             cleanup.enter_context(InstanceLock(config.data_dir))
             store = HubStore(config.db_path)
-            cleanup.callback(store.close)
+
+            def close_store():
+                app.state.phase = "关闭数据库"
+                started = time.monotonic()
+                store.close()
+                shutdown_log.info("Database closed in %.3fs", time.monotonic() - started)
+
+            async def finish(phase, callback, *args):
+                app.state.phase = phase
+                started = time.monotonic()
+                await callback(*args)
+                shutdown_log.info("%s %.3fs", phase, time.monotonic() - started)
+
+            cleanup.callback(close_store)
             discovery = DiscoveryManager(store)
             scout = ProjectScout(store, discovery, config)
             collector = Collector(store, list(config.sources), discovery=discovery, scout=scout)
@@ -115,7 +133,7 @@ def create_app(config, *, delivery=None):
                 sync=sync,
                 agent_worker=AgentWorker(store, config),
             )
-            cleanup.push_async_callback(asyncio.to_thread, runtime.agent_worker.close)
+            cleanup.push_async_callback(finish, "停止交接任务", asyncio.to_thread, runtime.agent_worker.close)
             runtime.collaboration_worker = CollaborationWorker(
                 store, TaskWorkspaceManager(store.collaboration, Path(config.data_dir).resolve() / "worktrees"),
                 RunnerRegistry(ClaudeCodeRunner(), ProposalRunner("codex"), ProposalRunner("cursor")),
@@ -135,9 +153,9 @@ def create_app(config, *, delivery=None):
                 if sync.worker is not None:
                     await sync.worker.stop()
 
-            cleanup.push_async_callback(stop_collector)
-            cleanup.push_async_callback(close_sync_client)
-            cleanup.push_async_callback(stop_sync_worker)
+            cleanup.push_async_callback(finish, "保存采集进度", stop_collector)
+            cleanup.push_async_callback(finish, "关闭同步连接", close_sync_client)
+            cleanup.push_async_callback(finish, "停止同步", stop_sync_worker)
             try:
                 settings = SyncSettings.load(config.data_dir)
                 if settings and settings.enabled:
@@ -152,16 +170,17 @@ def create_app(config, *, delivery=None):
                 # A malformed optional sync configuration must not block local use.
                 sync.state = "configuration_error"
             runtime.sync_controls = SyncControls(runtime, config)
-            cleanup.push_async_callback(runtime.collaboration_worker.stop)
+            cleanup.push_async_callback(finish, "停止协作任务", runtime.collaboration_worker.stop)
             await runtime.collaboration_worker.start()
             runtime.collaboration_loop = CollaborationLoop(
                 runtime.collaboration_worker, NotificationService(store.collaboration, delivery=delivery),
                 review_slots=config.collaboration_defaults.get("review_slots", 2),
             )
-            cleanup.push_async_callback(runtime.collaboration_loop.stop)
+            cleanup.push_async_callback(finish, "结束审查", runtime.collaboration_loop.stop)
             await runtime.collaboration_loop.start()
             slot.value = runtime
             app.state.runtime = runtime
+            app.state.loop = asyncio.get_running_loop()
             try:
                 async with mcp.session_manager.run():
                     yield

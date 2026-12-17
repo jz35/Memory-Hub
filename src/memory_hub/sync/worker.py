@@ -26,9 +26,11 @@ class SyncWorker:
         return min(300, random.uniform(.8, 1.2) * min(300, 20 * 2 ** min(self.failures, 5)))
 
     async def _run(self):
-        while True:
+        while not self._stopping:
             self._wake.clear()
             result = await self.client.sync_once()
+            if self._stopping:
+                break
             delay = self.delay(result)
             try:
                 await asyncio.wait_for(self._wake.wait(), delay)
@@ -47,11 +49,19 @@ class SyncWorker:
         finally:
             self._manual.discard(task)
 
-    async def stop(self):
+    def request_stop(self):
+        if self._stopping:
+            return
         self._stopping = True
-        tasks = [*self._manual, *([self.task] if self.task is not None else [])]
-        for task in tasks:
+        self._wake.set()
+        for task in self._manual:
             task.cancel()
+        if self.task:
+            self.task.cancel()
+
+    async def stop(self):
+        self.request_stop()
+        tasks = [*self._manual, *([self.task] if self.task is not None else [])]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self.task = None

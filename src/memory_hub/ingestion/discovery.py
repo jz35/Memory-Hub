@@ -49,6 +49,7 @@ class DiscoveryManager:
 
     def __init__(self, store):
         self.store = store
+        self.stopping = False
         self.source_preview_key = secrets.token_bytes(32)
 
     @staticmethod
@@ -197,6 +198,8 @@ class DiscoveryManager:
             ).fetchall()
         discovered = {}
         for path, tool, expected_identity in roots:
+            if self.stopping:
+                return []
             root = Path(path)
             try:
                 identity = root.stat()
@@ -235,12 +238,16 @@ class DiscoveryManager:
                 if isinstance(paths, Exception):
                     raise paths
                 for path in paths:
+                    if self.stopping:
+                        return []
                     self.store.db.execute('INSERT OR IGNORE INTO discovery_files(root_id,path,status) '
                                           "VALUES(?,?,'pending')", (row['id'], str(path)))
                 candidates = self.store.db.execute(
                     "SELECT * FROM discovery_files WHERE root_id=? AND status!='baseline' "
                     'ORDER BY checked,path LIMIT ?', (row['id'], self.batch_size)).fetchall()
                 for item in candidates:
+                    if self.stopping:
+                        return []
                     path = Path(item['path'])
                     state = item['status']
                     try:

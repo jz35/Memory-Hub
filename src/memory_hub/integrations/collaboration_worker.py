@@ -44,6 +44,7 @@ class CollaborationWorker:
         self.epoch = uuid4().hex
         self.jobs = {}
         self.closing = False
+        self.paused = False
         self.loop = None
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
@@ -99,6 +100,8 @@ class CollaborationWorker:
     def _claim(self, row):
         p, key = row["project_id"], row["id"]
         with self.c.store.transaction():
+            if self.paused or self.closing:
+                return None
             if not self.c.claim_task(p, key, row["state_version"], self.epoch):
                 return None
             t = self.c.get_task(p, key)
@@ -182,11 +185,14 @@ class CollaborationWorker:
                 if isinstance(outcome, BaseException):
                     raise outcome
 
-    async def stop(self):
+    def request_stop(self):
         self.closing = True
         self.wake.set()
         for job in list(self.jobs.values()):
             self._interrupt(job, "shutdown")
+
+    async def stop(self):
+        self.request_stop()
         if self.loop:
             await self.loop
         await self.drain()

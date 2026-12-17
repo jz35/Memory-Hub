@@ -77,7 +77,7 @@ class CollaborationLoop:
             except TimeoutError:
                 pass
 
-    async def stop(self):
+    def request_stop(self):
         self.closing.set()
         self.review_cancel.set()
         if self.monitor:
@@ -86,6 +86,9 @@ class CollaborationLoop:
             self.wake()
         for waiter in self.waiters:
             waiter.set()
+
+    async def stop(self):
+        self.request_stop()
         if self.monitor:
             await self.monitor
         await asyncio.gather(*self.review_monitors)

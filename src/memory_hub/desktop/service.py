@@ -21,6 +21,7 @@ from ..api.app import create_app
 from ..config import HubConfig
 
 LOG = logging.getLogger(__name__)
+LOG.setLevel(logging.INFO)
 
 
 def legacy_data_dir():
@@ -73,6 +74,8 @@ class DesktopService:
         self._thread = None
         self._socket = None
         self._failure = None
+        self._state = None
+        self.progress = None
 
     @property
     def owned(self):
@@ -157,10 +160,12 @@ class DesktopService:
             raise RuntimeError('配置的端口已被占用，未启动其他实例。请检查已有服务。') from exc
         self._socket = listener
         try:
+            app = create_app(self.config)
+            self._state = app.app.state
             self._server = uvicorn.Server(uvicorn.Config(
-                create_app(self.config), host='127.0.0.1', port=self.config.port,
+                app, host='127.0.0.1', port=self.config.port,
                 log_level='warning', access_log=False, log_config=None,
-                loop='asyncio', http='h11', ws='none',
+                loop='asyncio', http='h11', ws='none', timeout_graceful_shutdown=5,
             ))
             self._thread = threading.Thread(target=self._run, name='memory-hub-service', daemon=True)
             self._thread.start()
@@ -183,13 +188,56 @@ class DesktopService:
             self._failure = exc
             LOG.error('Local service worker failed: %s', type(exc).__name__)
 
+    def approve_exit(self, confirm):
+        runtime = getattr(self._state, 'runtime', None)
+        if not self.owned or not runtime or not runtime.pause_agents():
+            return True
+        try:
+            if confirm():
+                return True
+        except Exception:
+            runtime.resume_agents()
+            raise
+        runtime.resume_agents()
+        return False
+
+    def _diagnose(self):
+        frames = sys._current_frames()
+        for thread in threading.enumerate():
+            frame = frames.get(thread.ident)
+            stack = []
+            while frame:
+                module = frame.f_globals.get('__name__', '')
+                if module.startswith(('memory_hub.', 'uvicorn.')):
+                    stack.append(f'{module}.{frame.f_code.co_name}:{frame.f_lineno}')
+                frame = frame.f_back
+            if stack:
+                LOG.warning('Shutdown still pending thread=%s stack=%s', thread.name, ' <- '.join(stack))
+
     def stop(self):
+        started = time.monotonic()
+        runtime = getattr(self._state, 'runtime', None)
+        if runtime and self.owned:
+            LOG.info('Stopping local service and background workers')
+            self._state.phase = '结束本机请求'
+            self._state.loop.call_soon_threadsafe(runtime.request_stop)
         if self._server:
             self._server.should_exit = True
         if self._thread and self._thread.is_alive():
-            self._thread.join(timeout=15)
-            if self._thread.is_alive():
-                raise RuntimeError('服务尚未停止，请稍候。不要立即关闭电脑。')
+            deadline = 15
+            while self._thread.is_alive():
+                self._thread.join(timeout=1)
+                if not self._thread.is_alive():
+                    break
+                elapsed = int(time.monotonic() - started)
+                if elapsed >= deadline:
+                    LOG.warning('Shutdown pending after %ds: %s', elapsed, getattr(self._state, 'phase', 'startup'))
+                    self._diagnose()
+                    deadline += 30
+                if self.progress:
+                    self.progress(elapsed, getattr(self._state, 'phase', '关闭本机服务'))
+            LOG.info('Local service stopped in %.3fs', time.monotonic() - started)
+        self._state = None
         self._thread = None
         if self._socket:
             self._socket.close()

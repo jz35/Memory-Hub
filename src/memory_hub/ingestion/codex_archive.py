@@ -145,12 +145,14 @@ def open_transcript(path: Path):
     return path.open("rb")
 
 
-def prefix_digest(opener, count):
+def prefix_digest(opener, count, stop):
     """Hash `count` uncompressed bytes. The second value is false when the stream ends early."""
     digest = hashlib.sha256()
     with opener() as stream:
         remaining = count
         while remaining:
+            if stop.is_set():
+                raise InterruptedError("collection stopped")
             piece = stream.read(min(65536, remaining))
             if not piece:
                 return digest.hexdigest(), False
