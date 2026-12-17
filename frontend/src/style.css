@@ -456,6 +456,28 @@ time, .counter, .list-caption { font-variant-numeric: tabular-nums; }
   background: transparent;
   font-size: 12px;
 }
+@supports not (appearance: base-select) {
+  .filter-row select {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 30px;
+    padding: 0 22px 0 9px;
+    border-color: light-dark(#dedede, #484848);
+    border-radius: var(--radius);
+    background-color: var(--paper);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23808080' stroke-width='1.4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .filter-row select:has(option:checked:not(:first-child)) {
+    background-color: var(--accent-soft);
+    color: var(--ink);
+  }
+  .filter-row select:hover { border-color: var(--accent-border); }
+  .filter-row select:focus-visible { border-color: var(--accent); }
+}
 @supports (appearance: base-select) {
   .filter-row select, .filter-row select::picker(select) { appearance: base-select; }
   .filter-row select::picker(select) {
@@ -470,7 +492,7 @@ time, .counter, .list-caption { font-variant-numeric: tabular-nums; }
   .filter-row option:checked { background: var(--selected); color: var(--selected-ink); }
   .filter-row option:hover, .filter-row option:focus-visible { background: var(--hover); }
 }
-.filter-row select:hover { background: var(--hover); color: var(--ink); }
+.filter-row select:hover { background-color: var(--hover); color: var(--ink); }
 .list-caption {
   display: flex;
   justify-content: space-between;
