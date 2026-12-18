@@ -1,4 +1,6 @@
 import {t} from './i18n';
+import {sessionToolLabels} from './api/types';
+import {scanProgress} from './components/scanProgress';
 import {BrandMark, Wordmark} from './components/Brand';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {version as appVersion} from '../package.json';
@@ -39,6 +41,7 @@ export function App() {
   const {language, changeLanguage} = useLanguage();
   const pendingSource = useRef<{projectId:string; conversation:Conversation} | null>(null);
   const [section, setSection] = useState('conversations');
+  const scanning = hub?.discovery.filter(source => source.enabled && source.counts.pending).length || 0;
   const [query, setQuery] = useState('');
   const [tool, setTool] = useState('');
   const [device, setDevice] = useState('');
@@ -69,6 +72,11 @@ export function App() {
     setProjectPath(''); setProjectName('');
     setCreate(true);
   };
+  const [projectsOpen, showProjects] = useState(false);
+  const [projectQuery, searchProjects] = useState('');
+  const [chatHost, setChatHost] = useState<HTMLDivElement | null>(null);
+  const [pending, setPending] = useState(new Set<string>());
+  const running = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -137,6 +145,22 @@ export function App() {
     catch (reason) {setError(reason instanceof Error ? reason.message : String(reason));}
     finally {setBusy(false);}
   };
+  const operate = async (key: string, action: () => Promise<void>, message = '') => {
+    if (running.current.has(key)) return;
+    running.current.add(key);
+    setPending(new Set(running.current));
+    setError(''); setNotice('');
+    try {
+      await action();
+      if (message) setNotice(message);
+      await refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      running.current.delete(key);
+      setPending(new Set(running.current));
+    }
+  };
   const act = (body: unknown) => api<Record<string, unknown>>('action', body);
   const changeTheme = async (next: AppearanceTheme) => {
     if (savingTheme || next === theme) return;
@@ -157,6 +181,7 @@ export function App() {
     setTopic(''); setQuery(''); setTool(''); setDevice(''); setIncludeSubagents(false); setArchiveFilter('active');
   };
   const chooseProject = (id: string) => {
+    showProjects(false); searchProjects('');
     setProjectId(id); setSession(null); setMessages([]);
     if (id !== projectId) setConversations([]);
     if (id !== projectId) setTopics([]);
@@ -218,9 +243,15 @@ export function App() {
   })();}, []);
   useEffect(() => {
     if (auth !== 'ready' || !hub) return;
-    const timer = setInterval(() => {void refresh().catch(reason => setError(reason.message));}, 15000);
-    return () => clearInterval(timer);
-  }, [auth, !!hub]);
+    const delay = section === 'tasks' || section === 'tools' || scanning ? 3500 : 15000;
+    let cancelled = false;
+    const poll = async () => {
+      await refresh().catch(reason => setError(reason.message));
+      if (!cancelled) timer = window.setTimeout(poll, delay);
+    };
+    let timer = window.setTimeout(poll, delay);
+    return () => {cancelled = true; clearTimeout(timer);};
+  }, [auth, !!hub, section, scanning]);
   useEffect(() => {
     const target = pendingSource.current;
     pendingSource.current = null;
@@ -273,7 +304,20 @@ export function App() {
     setMessages([]); setCursor(null);
     if (!session) return;
     let active = true;
-    void api<{items: Message[]; next_cursor: string | null; archived: boolean}>('messages?' + params({project_id: projectId, session_id: session.id})).then(result => {
+    const scope = projectId + ':' + session.id;
+    const load = async () => {
+      const request = (cursor: string) => api<{items: Message[]; next_cursor: string | null; archived: boolean}>(
+        'messages?' + params({project_id: projectId, session_id: session.id, ...(cursor ? {cursor} : {})}));
+      const result = await request('');
+      const pages = Number(localStorage.getItem('reader-pages:' + scope)) || 1;
+      for (let page = 1; active && page < Math.min(pages, 40) && result.next_cursor; page++) {
+        const next = await request(result.next_cursor);
+        result.items.push(...next.items);
+        result.next_cursor = next.next_cursor;
+      }
+      return result;
+    };
+    void load().then(result => {
       if (active) {
         setMessages(result.items); setCursor(result.next_cursor);
         setSession(current => current?.id === session.id && current.archived !== result.archived
@@ -330,7 +374,11 @@ export function App() {
     setBusy(true); setError('');
     try {
       const result = await api<{items: Message[]; next_cursor: string | null}>('messages?' + params({project_id: projectId, session_id: session.id, cursor}));
-      if (reader.matches(generation)) {setMessages(items => [...items, ...result.items]); setCursor(result.next_cursor);}
+      if (reader.matches(generation)) {
+        const key = 'reader-pages:' + projectId + ':' + session.id;
+        localStorage.setItem(key, String((Number(localStorage.getItem(key)) || 1) + 1));
+        setMessages(items => [...items, ...result.items]); setCursor(result.next_cursor);
+      }
     } catch (reason) {if (reader.matches(generation)) setError(String(reason));}
     finally {setBusy(false);}
   };
@@ -362,7 +410,7 @@ export function App() {
       {label: project.enabled ? t("暂停", "Pause") : t("恢复项目", "Resume project"), disabled: busy, run: () => changeProjectPause(project)},
       {label: project.archived ? t("取消归档", "Unarchive") : t("归档", "Archive"), disabled: busy, run: () => changeProjectArchive(project)},
     ]}><button aria-current={current ? 'true' : undefined}
-      className={'project-item' + (current ? ' active' : '')} onClick={() => chooseProject(project.id)}>
+      className={'project-item' + (current ? ' active' : '')} onClick={() => {chooseProject(project.id);}}>
       <span className="project-initial">{project.name.slice(0, 1).toUpperCase()}</span>
       <span>{project.name}{!project.enabled && <small>{t("已暂停", "Paused")}</small>}</span>
       {project.pinned && <span className="active-dot" title={t("已置顶", "Pinned")}/>}
@@ -379,7 +427,7 @@ export function App() {
       {index.filter(project => !project.archived).map(project =>
         <button key={project.id} aria-current={projectId === project.id || undefined}
           className={'project-item' + (projectId === project.id ? ' active' : '')}
-          onClick={() => chooseProject(project.id)}>
+          onClick={() => {chooseProject(project.id);}}>
           <span className="project-initial">{project.name.slice(0, 1).toUpperCase()}</span>
           <span>{project.name}</span>
         </button>)}
@@ -390,17 +438,28 @@ export function App() {
 
   return <div className="shell">
     <aside className="sidebar" inert={create}><a className="brand" href="/ui/"><span><Wordmark/></span></a>
-      <div className="project-heading"><span>{t("我的项目", "My projects")}</span><button className="icon-button" aria-label={t("创建项目", "Create project")} title={t("创建项目", "Create project")} onClick={openCreate}><Icon name="plus"/></button></div>
+      <div className="project-heading"><button className="text-button" aria-expanded={projectsOpen} onClick={() => {showProjects(!projectsOpen);searchProjects('');}}>
+        {projectsOpen ? t('收起项目','Collapse') : t('全部项目','All projects')} ▾</button><button className="icon-button" aria-label={t("创建项目", "Create project")} title={t("创建项目", "Create project")} onClick={openCreate}><Icon name="plus"/></button></div>
       <nav aria-label={t("项目", "Projects")}>
-        {activeProjects.map(projectButton)}
+        {projectsOpen && <input type="search" placeholder={t('搜索项目','Find project')} value={projectQuery}
+          onChange={e => searchProjects(e.target.value)}/>}
+        {projectsOpen || !selected ? activeProjects.filter(p => p.name.toLowerCase().includes(projectQuery.toLowerCase())).map(projectButton) : projectButton(selected)}
         {archivedProjects.length > 0 && <button className="new-project global-settings"
           aria-expanded={showArchivedProjects} onClick={() => setShowArchivedProjects(value => !value)}>
           {t("已归档项目", "Archived projects")} <small>{archivedProjects.length}</small>
         </button>}
-        {showArchivedProjects && archivedProjects.map(projectButton)}
+        {showArchivedProjects && archivedProjects.filter(p => projectsOpen || p.id !== projectId).map(projectButton)}
       </nav>
       {!hub?.projects.length && <p className="sidebar-empty">{t("创建项目后，在这里切换和查找对话。", "Create a project to browse and search conversations.")}</p>}
+      {selected && <div className="project-links">
+        <button className="button subtle" onClick={()=>setSection('tools')}>{t('工具接入','Tools')}</button>
+        <button className="button subtle" onClick={()=>setSection('settings')}>{t('项目设置','Project settings')}</button>
+      </div>}
+      <div className="chat-host" ref={setChatHost}/>
       <div className="sidebar-secondary">
+        <button className="new-project global-settings" onClick={()=>setSection('tasks')}>
+          <Icon name="sync"/>{t('任务中心','Task center')} {scanning || ''}
+        </button>
         <button className="new-project global-settings" aria-haspopup="dialog" onClick={() => {setPreview(null); setPreferences(true);}}>
           <Icon name="settings"/>{t("设置", "Settings")}
         </button>
@@ -409,8 +468,8 @@ export function App() {
     <div className="workspace" inert={create}>
       <header className="topbar">
         <h1 title={selected?.primary_path || undefined}>{selected?.name || t("项目工作区", "Workspace")}</h1>
-        <button disabled={busy} className="icon-button" title={t("补扫本机记录", "Rescan local history")} aria-label={t("补扫本机记录", "Rescan local history")}
-          onClick={() => void run(async () => {await act({action: 'scan'});}, t("已完成一次补扫", "Scan complete"))}><Icon name="sync"/></button>
+        <button disabled={pending.has("scan")} className="icon-button" title={t("补扫本机记录", "Rescan local history")} aria-label={t("补扫本机记录", "Rescan local history")}
+          onClick={() => void operate('scan', async () => {await act({action: 'scan'});}, t("已完成一次补扫", "Scan complete"))}><Icon name="sync"/></button>
       </header>
       {error && <div className="banner error" role="alert"><strong>{t("操作未完成", "Action failed")}</strong><span>{error}</span><button onClick={() => setError('')}>{t("关闭", "Close")}</button></div>}
       {linkedTopic?.projectId === projectId && <div className="banner success" role="status">
@@ -426,7 +485,21 @@ export function App() {
             <Icon name={icon}/>{text}
           </button>)}
       </nav>}
-      {!selected && archivedProjects.length ? <section className="welcome">
+      {section === 'tasks' ? <section className="settings-page">
+        <h2>{t('任务中心','Task center')}</h2>
+        <p>{t('所有项目 · 暂停来源会停止后续采集。重启后保留进度和暂停状态。','All projects · Pausing stops future collection. Progress and pause state survive restarts.')}</p>
+        {!hub.discovery.length && <p>{t('暂无采集来源','No sources yet')}</p>}
+        {hub.discovery.map(item => <div className="source-row" key={item.id}>
+          <strong>{item.name || sessionToolLabels[item.tool] || item.tool}</strong>
+          <div><button className="text-button" onClick={()=>{chooseProject(item.project_id);setSection('tools');}}>
+            {hub.projects.find(p=>p.id===item.project_id)?.name}</button>
+            <small>{!item.enabled ? t('已暂停','Paused') : item.counts.pending ? t('待处理','Pending') : t('监听中','Watching')} · {scanProgress(item.counts)}</small>
+            <code>{item.root}</code></div>
+          <button className="button" disabled={pending.has(item.id)} onClick={()=>void operate(item.id,async()=>{
+            await api('discovery',{operation:'toggle',id:item.id,enabled:!item.enabled,background:true});
+          })}>{item.enabled?t('暂停','Pause'):t('继续','Resume')}</button>
+        </div>)}
+      </section> : !selected && archivedProjects.length ? <section className="welcome">
         <h2>{t("当前没有未归档的项目", "No active projects")}</h2>
         <button className="button" onClick={() => setShowArchivedProjects(true)}>{t("查看已归档项目", "View archived projects")}</button>
         <button className="button primary" onClick={openCreate}>{t("新建项目", "New project")}</button>
@@ -439,7 +512,7 @@ export function App() {
           </section> :
         section === 'handoffs' ? <ProjectHandoffs key={projectId} project={selected}
           resume={() => changeProjectPause(selected)} busy={busy} agentWritesEnabled={!!hub?.allow_agent_handoff_writes}/> :
-        section === 'conversations' ? <ConversationPane key={projectId} selected={selected} projectId={projectId}
+        section === 'conversations' ? <ConversationPane chatHost={chatHost} key={projectId} discovery={hub.discovery} selected={selected} projectId={projectId}
           query={query} setQuery={value => {setSession(null); setQuery(value);}}
           tool={tool} setTool={value => {setSession(null); setTool(value);}}
           device={device} setDevice={value => {setSession(null); setDevice(value);}}
@@ -453,7 +526,7 @@ export function App() {
           moreSessions={moreSessions} moreMessages={moreMessages} run={run} act={act} linkTopic={linkTopic} setError={setError}
           resume={() => changeProjectPause(selected)} agentLabels={agentLabels}/>
           : section === 'tools' ? <ToolsPage key={projectId} hub={hub!} selected={selected} projectId={projectId}
-            busy={busy} cursorRoot={cursorRoot} setCursorRoot={setCursorRoot} cursorChoices={cursorChoices}
+            pending={pending} operate={operate} cursorRoot={cursorRoot} setCursorRoot={setCursorRoot} cursorChoices={cursorChoices}
             date={date} run={run} apiPost={(path, body) => api(path, body)}
             refreshSources={refresh} autoOnboarding={autoOnboarding[projectId]}
             retryAutoOnboarding={tool => void detectAgents(projectId, tool)}

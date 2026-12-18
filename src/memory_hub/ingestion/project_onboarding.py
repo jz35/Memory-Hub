@@ -153,8 +153,13 @@ def _enable_automatic_source(discovery, config, project, project_id, tool):
             if tool == "cursor" and discovery.cursor_conflict(project_id, root):
                 return {"tool": tool, "status": "needs_confirmation", "source_path": str(root),
                         "message": "Cursor 来源已由其他项目登记，请手动核对。"}
+            automatic = store.db.execute(
+                "SELECT path FROM auto_projects WHERE project_id=?", (project_id,)
+            ).fetchone()
             created = discovery.register(
                 project_id, tool, str(root), expected_root=root, expected_identity=identity, file_snapshot=file_snapshot,
+                include_history=bool(automatic and config.auto_history and any(
+                    Path(automatic[0]).is_relative_to(Path(parent)) for parent in config.auto_roots)),
             )
             source_id = created["id"]
             return {"tool": tool, "status": "enabled", "source_path": str(root), "discovery_id": source_id,

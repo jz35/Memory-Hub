@@ -2,6 +2,20 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
+## 0.7.3 · Local build
+
+- Source controls operate independently. The task center shows import progress and supports pausing and resuming sources.
+- The conversation reader renders Markdown for both speakers, with an outline and saved reading positions.
+
+工具接入按数据源独立操作，可在任务中心查看进度、暂停和恢复采集。对话阅读区支持用户及 Agent 消息的 Markdown 渲染、对话目录和阅读位置记忆。
+
+- Changing watched folders no longer stops subsequent scans. 切换监听目录后，采集和手动补扫可继续运行。
+- Manual scans return a short result. Source diagnostics are paginated and the tools page shows pending files and skipped history.
+- Codex discovery prioritizes known project paths and shares validated log headers across projects. New sources for automatically discovered projects respect the configured history setting. Existing skipped history remains opt-in.
+
+手动补扫返回简短结果，采集诊断分页显示。工具接入页显示扫描进度、待处理文件和未补录历史数量。
+Codex 优先检查已知项目的日志，在各项目间复用日志头信息。自动发现项目新增来源时沿用历史导入设置，已跳过的历史仍需手动补录。
+
 ## [0.7.2](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.2) · 2026-12-17
 
 - macOS and Windows now ask before interrupting active Agent work. Cancel to keep tasks running. Confirm to stop collection, sync and long MCP waits before closing the database.

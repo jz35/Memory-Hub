@@ -36,7 +36,6 @@ from ..sync.worker import SyncWorker
 from .admin import bind_action
 from .auth import LocalAuth
 from .mcp import register_tools
-from .read import read_store
 from .web import BrowserSessions, routes as browser_routes
 
 __all__ = ["LocalAuth", "create_app"]
@@ -74,9 +73,6 @@ def create_app(config, *, delivery=None):
         sync = runtime.sync.client
         return sync.status() if sync else {"state": runtime.sync.state}
 
-    def read(method, *args, **kwargs):
-        return read_store(slot.value, method, *args, **kwargs)
-
     async def health(_request):
         return JSONResponse({"status": "running", "version": __version__})
 
@@ -90,8 +86,9 @@ def create_app(config, *, delivery=None):
             return JSONResponse({"error": "service is starting"}, status_code=503)
         with runtime.store.lock:
             discovery = runtime.discovery.status()
+            summary = runtime.store.maintenance.status(summary=True)
         return JSONResponse({
-            **read("status"),
+            **summary,
             "config": config.public(),
             "discovery": discovery,
             "sync": sync_status(),

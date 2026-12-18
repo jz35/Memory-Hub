@@ -1,32 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {groupReaderMessages} from '../src/components/readerGroups.ts';
+import {dialogue} from '../src/components/readerGroups.ts';
 
-test('tool call IDs are scoped by session and device; raw view keeps arrival order',()=>{
-  const messages=[
-    {id:'a',role:'tool',session_id:'one',device_id:'win',evidence:{call_id:'call'}},
-    {id:'b',role:'tool',session_id:'two',device_id:'win',evidence:{call_id:'call'}},
-    {id:'c',role:'tool',session_id:'one',device_id:'mac',evidence:{call_id:'call'}},
-    {id:'d',role:'tool',session_id:'one',device_id:'win',evidence:{call_id:'call'}},
-  ];
-  const [block] = groupReaderMessages(messages, false);
-  assert.equal(block.toolCalls, 3);
-  assert.deepEqual(block.messages.map(message => message.id), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(groupReaderMessages(messages, true).map(g => g.messages.map(m => m.id)),
-    [['a'], ['b'], ['c'], ['d']]);
+test('only user and assistant messages are rendered in arrival order', () => {
+  const messages = ['system','user','tool','assistant','tool'].map((role,id) => ({id,role}));
+  assert.deepEqual(dialogue(messages), [messages[1],messages[3]]);
 });
 
-test('dialogue keeps consecutive tool records together and counts calls within each block', () => {
-  const record = (id, role, callId) =>
-    ({id, role, session_id: 'one', device_id: 'win', evidence: {call_id: callId}});
-  const messages = [
-    record('a', 'tool', 'call'), record('b', 'tool', 'call'), record('c', 'tool'),
-    record('d', 'assistant'), record('e', 'tool', 'call'),
-  ];
-  const groups = groupReaderMessages(messages, false);
-  assert.deepEqual(groups.map(group => group.messages.map(message => message.id)),
-    [['a', 'b', 'c'], ['d'], ['e']]);
-  assert.deepEqual(groups.map(group => group.toolCalls), [2, 0, 1]);
-  assert.deepEqual(groupReaderMessages(messages, true).map(group => group.messages[0].id),
-    ['a', 'b', 'c', 'd', 'e']);
+test('reassemble Markdown across pages within the same device and session without mutating the page', () => {
+  const start = {id:'a', role:'assistant', session_id:'one', device_id:'win', text:'**a'};
+  const end = {...start, text_offset:3, text:'b**'};
+  assert.deepEqual(dialogue([start,end]), [{...start, text:'**ab**'}]);
+  assert.equal(start.text, '**a');
+  assert.equal(dialogue([start,{...end,device_id:'mac'}]).length, 2);
+  assert.equal(dialogue([start,{...end,session_id:'two'}]).length, 2);
 });

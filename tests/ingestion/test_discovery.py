@@ -531,3 +531,53 @@ def test_v1_upgrade_creates_consistent_backup_and_preserves_records(tmp_path):
         assert backup.execute('PRAGMA user_version').fetchone()[0] == 1
         assert backup.execute('SELECT text FROM messages').fetchone()[0] == 'legacy text'
     upgraded.close()
+
+
+def test_scout_priority_rechecks_owner_and_preserves_baselines(tmp_path):
+    root = tmp_path / 'logs'
+    target = tmp_path / 'target'
+    other = tmp_path / 'other'
+    path = root / 'z.jsonl'
+    codex(root / 'a.jsonl', other)
+    codex(path, target)
+    with closing(HubStore(tmp_path / 'hub.sqlite3')) as store:
+        pid = store.create_project('Target', [str(target)])
+        second = store.create_project('Other', [str(other)])
+        discovery = manager(store)
+        discovery.batch_size = 1
+        discovery.register(pid, 'codex', str(root), True)
+        registration = discovery.register(second, 'codex', str(root), False)
+        store.db.execute("INSERT INTO scout_seen VALUES(?,?)", ('codex:' + str(path), str(target)))
+        sources = discovery.sources()
+        assert len(sources) == 1 and sources[0].project_id == pid
+        assert store.db.execute("SELECT count(*) FROM discovery_files WHERE status='baseline'").fetchone()[0] == 2
+        codex(path, other, text='changed owner and size')
+        discovery.backfill(registration['id'])
+        discovery.batch_size = 10
+        assert {source.project_id for source in discovery.sources()} == {second}
+
+
+@pytest.mark.asyncio
+async def test_changing_watch_roots_keeps_collection_running(tmp_path):
+    import asyncio
+
+    with closing(HubStore(tmp_path / 'hub.sqlite3')) as store:
+        project = store.create_project('Workspace', [str(tmp_path)])
+        first, second = tmp_path / 'first', tmp_path / 'second'
+        first.mkdir()
+        second.mkdir()
+        discovery = manager(store)
+        discovery.register(project, 'codex', str(first))
+        collector = Collector(store, [], discovery=discovery)
+        task = asyncio.create_task(collector.run())
+        try:
+            await asyncio.sleep(1.5)
+            discovery.register(project, 'codex', str(second))
+            await asyncio.sleep(2)
+            codex(second / 'after.jsonl', tmp_path, 'after switching roots')
+            await collector._scan()
+            assert not collector.stop.is_set()
+            assert [m['text'] for m in store.export(project)['messages']] == ['after switching roots']
+        finally:
+            collector.stop.set()
+            await asyncio.wait_for(task, timeout=10)

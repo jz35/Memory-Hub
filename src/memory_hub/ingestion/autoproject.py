@@ -125,8 +125,22 @@ class ProjectScout:
     def scan(self):
         if not self.active():
             return
+        root = self.config.codex_root
+        snapshot = {}
+        if root.is_dir():
+            root = root.resolve()
+            info = root.stat()
+            identity = f'{info.st_dev}:{info.st_ino}'
+            files = tuple(DiscoveryManager.files(root, "codex"))
+            snapshot[str(root), "codex", identity] = files
         with self.store.lock:
-            self._remember_codex()
+            if not self.active() or root != self.config.codex_root.resolve():
+                return
+            if snapshot:
+                current = root.stat()
+                if (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino):
+                    return
+                self._remember_codex(files)
             self._remember_cursor()
             roots = [Path(r) for r in self.config.auto_roots if Path(r).is_dir()]
             for (path,) in self.store.db.execute(
@@ -134,8 +148,8 @@ class ProjectScout:
                 if self.discovery.stopping:
                     return
                 pid = self._owner(path, roots)
-                if pid:
-                    self._codex_source(pid)
+                if pid and snapshot:
+                    self._codex_source(pid, root, identity, files)
             for key, path in self.store.db.execute(
                     "SELECT key,path FROM scout_seen WHERE key LIKE 'cursor:%' AND path!=''").fetchall():
                 if self.discovery.stopping:
@@ -146,14 +160,13 @@ class ProjectScout:
             count = self.store.db.execute("SELECT count(*) FROM auto_projects").fetchone()[0]
             self.store.diagnostic("auto-projects", "watching", f"{len(roots)} roots; {count} auto-created projects")
 
-    def _remember_codex(self):
-        root = self.config.codex_root
-        if not root.is_dir():
-            return
+        return snapshot
+
+    def _remember_codex(self, files):
         known = {r[0] for r in self.store.db.execute("SELECT key FROM scout_seen WHERE key LIKE 'codex:%'")}
         added = 0
         with self.store.transaction():
-            for path in DiscoveryManager.files(root.resolve()):
+            for path in files:
                 if self.discovery.stopping:
                     return
                 key = "codex:" + str(path)
@@ -196,12 +209,12 @@ class ProjectScout:
             self.store.db.execute("INSERT INTO auto_projects VALUES(?,?,?)", (pid, str(directory), time.time()))
         return pid
 
-    def _codex_source(self, pid):
-        root = self.config.codex_root
+    def _codex_source(self, pid, root, identity, files):
         if not root.is_dir() or self.store.db.execute(
                 "SELECT 1 FROM discovery_roots WHERE project_id=? AND tool='codex'", (pid,)).fetchone():
             return
-        self.discovery.register(pid, "codex", str(root), include_history=self.config.auto_history)
+        self.discovery.register(pid, "codex", str(root), include_history=self.config.auto_history,
+                                expected_root=root, expected_identity=identity, file_snapshot=files)
 
     def _cursor_source(self, pid, folder):
         transcripts = self.config.cursor_root / folder / "agent-transcripts"

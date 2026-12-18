@@ -1,14 +1,18 @@
+import {createPortal} from 'react-dom';
 import {t} from '../../i18n';
 import {useEffect, useState, type Dispatch, type SetStateAction} from 'react';
 import {api, params} from '../../api/client';
-import {sessionToolLabels, type ArchiveFilter, type Conversation, type ConversationPage, type Message, type Project, type Topic} from '../../api/types';
-import {ConversationReader} from '../../components/ConversationReader';
+import {sessionToolLabels, type ArchiveFilter, type Conversation, type ConversationPage, type Discovery, type Message, type Project, type Topic} from '../../api/types';
+import {scanProgress} from '../../components/scanProgress';
+import {ConversationReader, MessageBody} from '../../components/ConversationReader';
 import {Icon} from '../../components/Icon';
 import {RenameDialog} from '../../components/RenameDialog';
 import {RowActions, type RowAction} from '../../components/RowActions';
 
 type Props = {
+  chatHost: HTMLDivElement | null;
   selected: Project;
+  discovery: Discovery[];
   agentLabels: Record<string, string>;
   projectId: string;
   query: string;
@@ -112,14 +116,16 @@ function ChildSessions({projectId, parentId, snapshot, archiveFilter, archiveVer
   </div>;
 }
 
-export function ConversationPane({
-  selected, agentLabels, projectId, query, setQuery, tool, setTool, device, setDevice, topic, setTopic, topics,
+export function ConversationPane({chatHost,
+  selected, discovery, agentLabels, projectId, query, setQuery, tool, setTool, device, setDevice, topic, setTopic, topics,
   conversations, nextOffset, session, setSession, messages, cursor, busy, listReady, deviceName, date,
   setSection, moreSessions, moreMessages, run, act, linkTopic, setError,
   snapshot, includeSubagents, setIncludeSubagents, archiveFilter, setArchiveFilter, archiveVersion, pinVersion, archiveChanged,
   resume,
 }: Props) {
   const [expandedParent, setExpandedParent] = useState<{projectId: string; id: string} | null>(null);
+  const importing = discovery.filter(source => source.project_id === projectId && source.enabled &&
+    (source.counts.pending || source.counts.baseline));
   const toolLabels = {...sessionToolLabels, ...agentLabels};
   const cardProps = {session, setSession, deviceName, date, toolLabels};
   const sessionCanSync = session?.tool === 'codex' || session?.tool === 'cursor';
@@ -172,6 +178,7 @@ export function ConversationPane({
       <p>{t("Agent 可以通过", "Agents can use")} <code>get_topic_context</code> {t("按主题取回上下文。", "to retrieve context by topic.")}</p>
     </section>}
     <section className="conversation-layout">
+    {chatHost && createPortal(
     <div className="conversation-list"><div className="list-tools"><label className="search-box"><Icon name="search"/><input aria-label={t("搜索项目对话", "Search project chats")} placeholder={t("查找讨论、决定、关键词…", "Search discussions and decisions…")} value={query} onChange={e => setQuery(e.target.value)}/></label><div className="filter-row"><select aria-label={t("按工具筛选", "Filter by tool")} value={tool} onChange={e => setTool(e.target.value)}><option value="">{t("全部工具", "All tools")}</option>{Object.entries(toolLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><select aria-label={t("按设备筛选", "Filter by device")} value={device} onChange={e => setDevice(e.target.value)}><option value="">{t("全部设备", "All devices")}</option>{selected.devices.map(id => <option key={id} value={id}>{deviceName(id)}</option>)}</select><select aria-label={t("按主题筛选", "Filter by topic")} value={topic} onChange={e => setTopic(e.target.value)}><option value="">{t("全部主题", "All topics")}</option>{topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div></div>
       <label className="checkbox session-filter">
         <input type="checkbox" checked={includeSubagents}
@@ -210,12 +217,19 @@ export function ConversationPane({
         {query || tool || topic || device ? <><h3>{t("没有匹配的讨论", "No matching chats")}</h3><p>{t("试试其他关键词或筛选条件。", "Try other keywords or filters.")}</p></>
           : archiveFilter === 'archived' ? <h3>{t("暂无已归档对话", "No archived chats")}</h3>
             : selected.conversations > 0 ? <h3>{t("暂无符合当前筛选条件的对话", "No chats match your filters")}</h3>
+              : importing.length ? <>
+                <h3>{importing.some(source => source.counts.pending) ? t("正在检查日志", "Checking logs")
+                  : t("历史记录尚未导入", "History not imported")}</h3>
+                {importing.map(source => <p key={source.id}>{toolLabels[source.tool] || source.name || source.tool} · {scanProgress(source.counts)}</p>)}
+                <button className="text-button" onClick={() => setSection('tools')}>{t("查看来源与补录历史 →", "View sources and import history →")}</button>
+              </>
               : <><h3>{t("等待第一段对话", "Waiting for your first chat")}</h3><p>{t("先接入工具并开启自动发现，新会话会出现在这里。", "Connect a tool and enable discovery to see new chats here.")}</p>
                 <button className="text-button" onClick={() => setSection('tools')}>{t("接入工具 →", "Connect tools →")}</button></>}
       </div>}
       {nextOffset !== null && <button className="load-more" disabled={busy || !listReady} onClick={() => void moreSessions()}>{t("更多会话", "More chats")}</button>}</div>
     </div>
-    <div className="reader">{session ? <><div className="reader-header"><span className={'tool-badge ' + session.tool}>{toolLabels[session.tool] || session.tool}</span><h2>{session.preview || t("会话原文", "Transcript")}</h2><small>{session.id}</small>{renameControl}{archiveControl}</div><ConversationReader key={session.id} messages={messages} renderMessage={(m, index) => <article className={'message ' + m.role} key={`${m.id}:${m.text_offset || 0}:${index}`}><div className="message-head"><strong>{m.role === 'user' ? t("你", "You") : m.role === 'assistant' ? (toolLabels[session.tool] || session.tool) : t("工具记录", "Tool records")}</strong><span title={m.device_id}>{m.is_remote ? t("远端", "Remote") : t("本机", "Local")} · {deviceName(m.device_id)}</span><time>{date(m.event_at || m.timestamp)}</time></div><div className="message-text">{m.text}</div><details><summary>{t("来源与引用", "Source & references")}</summary><code>{m.id}</code><p>{m.source}</p>{m.time_basis === 'collected_at' && <p>{t("来源时间缺失或无效，显示来源采集时间。", "Source time invalid or missing. Showing capture time.")}</p>}{Object.keys(m.evidence || {}).length > 0 && <pre>{JSON.stringify(m.evidence, null, 2)}</pre>}<button className="text-button" onClick={() => void navigator.clipboard.writeText(m.id).catch(() => setError(t("复制失败，请手动选择消息 ID", "Copy failed. Select the message ID manually.")))}>{t("复制消息 ID", "Copy message ID")}</button>{topics.length > 0 && <select aria-label={t("关联主题 ", "Link topic ") + m.id} defaultValue="" onChange={e => {const id = e.target.value; if (id) linkTopic(id, m.id);}}><option value="">{t("关联到主题…", "Link to topic…")}</option>{topics.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}</select>}<button className="text-button danger" onClick={() => void run(async () => {const preview = await act({action: 'delete_preview', project_id: projectId, message_ids: [m.id]}); if (!window.confirm(`${!sessionCanSync ? t("删除本机 Memory Hub 中的这条原文？", "Delete this message from local Memory Hub?") : t("全局删除此条原文？删除会传播到所有已授权的同步设备，并从各端查询与工具证据中移除。", "Delete this message everywhere? This removes it from search and tool evidence on all authorized sync devices.")}${t('会影响 ', ' Affected: ')}${JSON.stringify(preview.messages)}${t('。原始客户端日志仍保留，旧备份按保留期清理。', '. Original client logs remain. Old backups expire under the retention policy.')}${!sessionCanSync ? '' : t("离线设备恢复同步后才会收到删除。", "Offline devices receive deletions when sync resumes.")}`)) return; await act({action: 'delete', project_id: projectId, message_ids: [m.id], confirm: true}); setSession(null);}, t("删除操作已处理", "Deletion processed"))}>{t("删除原文", "Delete message")}</button></details></article>}/>
+    , chatHost)}
+    <div className="reader">{session ? <><div className="reader-header"><span className={'tool-badge ' + session.tool}>{toolLabels[session.tool] || session.tool}</span><h2>{session.preview || t("会话原文", "Transcript")}</h2><small>{session.id}</small>{renameControl}{archiveControl}</div><ConversationReader scope={projectId + ":" + session.id} key={session.id} messages={messages} renderMessage={(m, index) => <article className={'message ' + m.role} key={`${m.id}:${m.text_offset || 0}:${index}`}><div className="message-head"><strong>{m.role === 'user' ? t("你", "You") : m.role === 'assistant' ? (toolLabels[session.tool] || session.tool) : t("工具记录", "Tool records")}</strong><span title={m.device_id}>{m.is_remote ? t("远端", "Remote") : t("本机", "Local")} · {deviceName(m.device_id)}</span><time>{date(m.event_at || m.timestamp)}</time></div><MessageBody text={m.text}/><details><summary>{t("来源与引用", "Source & references")}</summary><code>{m.id}</code><p>{m.source}</p>{m.time_basis === 'collected_at' && <p>{t("来源时间缺失或无效，显示来源采集时间。", "Source time invalid or missing. Showing capture time.")}</p>}{Object.keys(m.evidence || {}).length > 0 && <pre>{JSON.stringify(m.evidence, null, 2)}</pre>}<button className="text-button" onClick={() => void navigator.clipboard.writeText(m.id).catch(() => setError(t("复制失败，请手动选择消息 ID", "Copy failed. Select the message ID manually.")))}>{t("复制消息 ID", "Copy message ID")}</button>{topics.length > 0 && <select aria-label={t("关联主题 ", "Link topic ") + m.id} defaultValue="" onChange={e => {const id = e.target.value; if (id) linkTopic(id, m.id);}}><option value="">{t("关联到主题…", "Link to topic…")}</option>{topics.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}</select>}<button className="text-button danger" onClick={() => void run(async () => {const preview = await act({action: 'delete_preview', project_id: projectId, message_ids: [m.id]}); if (!window.confirm(`${!sessionCanSync ? t("删除本机 Memory Hub 中的这条原文？", "Delete this message from local Memory Hub?") : t("全局删除此条原文？删除会传播到所有已授权的同步设备，并从各端查询与工具证据中移除。", "Delete this message everywhere? This removes it from search and tool evidence on all authorized sync devices.")}${t('会影响 ', ' Affected: ')}${JSON.stringify(preview.messages)}${t('。原始客户端日志仍保留，旧备份按保留期清理。', '. Original client logs remain. Old backups expire under the retention policy.')}${!sessionCanSync ? '' : t("离线设备恢复同步后才会收到删除。", "Offline devices receive deletions when sync resumes.")}`)) return; await act({action: 'delete', project_id: projectId, message_ids: [m.id], confirm: true}); setSession(null);}, t("删除操作已处理", "Deletion processed"))}>{t("删除原文", "Delete message")}</button></details></article>}/>
     {cursor && <div className="reader-more"><button className="load-more" disabled={busy} onClick={() => void moreMessages()}>{t("继续读取原文", "Load more messages")}</button></div>}</> : <div className="reader-empty"><Icon name="chat"/><h2>{t("选择一段对话", "Select a chat")}</h2><p>{t("从左侧打开记录，阅读完整原文。", "Open a chat on the left to read the transcript.")}<br/>{t("每条消息都可以查看来源和复制引用。", "Inspect sources and copy references for each message.")}</p></div>}</div>
     </section>
   </>;

@@ -1,27 +1,12 @@
-type EvidenceMessage = {
-  id: string;
-  role: string;
-  session_id: string;
-  device_id: string;
-  evidence: Record<string, unknown>;
-};
+import type {Message} from '../api/types';
 
-export function groupReaderMessages<T extends EvidenceMessage>(messages: T[], raw: boolean) {
-  const blocks: {messages: T[]; toolCalls: Set<string>}[] = [];
-  for (const message of messages) {
-    const isTool = message.role === 'tool';
-    let block = blocks.at(-1);
-    if (!block || raw || !isTool || block.toolCalls.size === 0) {
-      block = {messages: [], toolCalls: new Set()};
-      blocks.push(block);
-    }
-    block.messages.push(message);
-    if (isTool) {
-      const callId = message.evidence.call_id;
-      const key = typeof callId === 'string' && callId
-        ? ['call', callId] : ['message', message.id];
-      block.toolCalls.add(JSON.stringify([message.session_id, message.device_id, ...key]));
-    }
+export function dialogue(messages: Message[]) {
+  const result: Message[] = [];
+  for (const msg of messages) {
+    if (msg.role !== 'user' && msg.role !== 'assistant') continue;
+    const last = result.at(-1);
+    if (last?.id === msg.id && last.session_id === msg.session_id && last.device_id === msg.device_id && msg.text_offset) last.text += msg.text;
+    else result.push({...msg});
   }
-  return blocks.map(block => ({messages: block.messages, toolCalls: block.toolCalls.size}));
+  return result;
 }
