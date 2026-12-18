@@ -73,7 +73,7 @@ def test_browser_state_reports_diagnostic_ownership_for_shared_codex_root(tmp_pa
         Collector(store, [], record_limit=4096, discovery=discovery).scan_once()
     with TestClient(create_app(config), base_url=BASE) as client:
         login(client, config)
-        issue, = [row for row in client.get('/api/ui/state').json()['sources'] if row['status'] == 'warning']
+        issue, = [row for row in client.get('/api/ui/diagnostics').json()['sources'] if row['status'] == 'warning']
         assert issue['tool'] == 'codex' and issue['path'] == str(path)
         assert issue['project_ids'] == [first]
         assert issue['skipped_count'] == 1 and issue['updated_at']
@@ -455,6 +455,12 @@ def test_browser_can_create_project_enable_discovery_and_preview_onboarding(tmp_
         registered = client.post('/api/ui/discovery', headers=headers, json={
             'operation': 'register', 'project_id': pid, 'tool': 'codex', 'root': str(root)})
         assert registered.status_code == 200
+        identity = registered.json()['id']
+        for operation in [{'operation': 'backfill'}, {'operation': 'toggle', 'enabled': False}]:
+            response = client.post('/api/ui/discovery', headers=headers,
+                                   json={**operation, 'id': identity, 'background': True})
+            assert response.status_code == 202
+        assert not next(r for r in client.get('/api/ui/state').json()['discovery'] if r['id'] == identity)['enabled']
         preview = client.post('/api/ui/integration', headers=headers,
                               json={'operation': 'preview', 'project_id': pid, 'tool': 'codex'})
         assert preview.status_code == 200
@@ -1017,3 +1023,29 @@ def test_bootstrap_only_reads_project_index(tmp_path, monkeypatch):
             'projects': [{'id': project, 'name': 'Example', 'archived': False}],
             'ui_theme': config.ui_theme,
         }
+
+
+def test_scan_and_diagnostic_pages_with_large_archive(tmp_path):
+    config = HubConfig.initialize(tmp_path / 'hub')
+    with closing(HubStore(config.db_path)) as store:
+        pid = store.create_project('Target', [str(tmp_path)])
+        for index in range(400):
+            store.diagnostic(f'log-{index:03}', 'warning', 'x' * 2000,
+                             project_ids=[pid] if index < 30 else [])
+        assert len(json.dumps(store.status())) > 200000
+    with TestClient(create_app(config), base_url=BASE) as client:
+        login(client, config)
+        auth = {'Authorization': 'Bearer ' + config.admin_token}
+        response = client.post('/admin/action', json={'action': 'scan'}, headers=auth)
+        assert response.json() == {'status': 'scanned'}
+        for path in ['/admin/status', '/api/ui/state']:
+            summary = client.get(path, headers=auth if path.startswith('/admin') else {}).json()
+            assert summary['source_counts']['warning'] >= 400
+            assert not any(item['source_id'].startswith('log-') for item in summary['sources'])
+        url = '/api/ui/diagnostics?project_id=' + pid
+        first = client.get(url).json()
+        last = client.get(url + '&offset=25').json()
+        assert first['has_more'] and not last['has_more']
+        assert len(first['sources']) == 25
+        assert [row['source_id'] for row in last['sources']] == [f'log-{i:03}' for i in range(25, 30)]
+        assert client.get(url + '&limit=500').status_code == 400

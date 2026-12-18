@@ -50,6 +50,7 @@ class DiscoveryManager:
     def __init__(self, store):
         self.store = store
         self.stopping = False
+        self._codex_headers = {}
         self.source_preview_key = secrets.token_bytes(32)
 
     @staticmethod
@@ -70,7 +71,7 @@ class DiscoveryManager:
                     physical = chosen if chosen.is_file() else archived_codex(chosen)
                     if (physical is None or physical.is_symlink() or chosen.is_symlink()
                             or not chosen.resolve().is_relative_to(root)
-                            or not physical.resolve().is_relative_to(root)):
+                            or (physical != chosen and not physical.resolve().is_relative_to(root))):
                         continue
                     yield chosen
                 except OSError:
@@ -191,15 +192,17 @@ class DiscoveryManager:
     def watch_roots(self):
         return [r['root'] for r in self.store.db.execute('SELECT root FROM discovery_roots WHERE enabled=1')]
 
-    def sources(self):
+    def sources(self, snapshot=None):
         with self.store.lock:
             roots = self.store.db.execute(
                 'SELECT DISTINCT root,tool,identity FROM discovery_roots WHERE enabled=1'
             ).fetchall()
-        discovered = {}
+        discovered = dict(snapshot or {})
         for path, tool, expected_identity in roots:
             if self.stopping:
                 return []
+            if (path, tool, expected_identity) in discovered:
+                continue
             root = Path(path)
             try:
                 identity = root.stat()
@@ -210,7 +213,59 @@ class DiscoveryManager:
         with self.store.lock:
             return self._sources(discovered)
 
+    def _codex_projects(self):
+        projects = {}
+        owners = {}
+        for key, cwd in self.store.db.execute(
+                "SELECT key,path FROM scout_seen WHERE key LIKE 'codex:%' AND path!=''"):
+            if cwd not in owners:
+                owners[cwd] = self.store.resolve_project(cwd)
+            if owners[cwd]:
+                projects.setdefault(owners[cwd], []).append(key[6:])
+        return projects
+
+    def _candidates(self, root_id, hints):
+        rows = self.store.db.execute(
+            "SELECT * FROM discovery_files WHERE root_id=? AND status!='baseline' "
+            'ORDER BY checked,path LIMIT ?', (root_id, self.batch_size)).fetchall()
+        if not hints:
+            return rows
+        priority = []
+        for start in range(0, len(hints), 500):
+            paths = hints[start:start + 500]
+            marks = ','.join('?' for _ in paths)
+            priority.extend(self.store.db.execute(
+                "SELECT * FROM discovery_files WHERE root_id=? AND status='pending' AND checked=0 "
+                f"AND path IN ({marks}) ORDER BY path", (root_id, *paths)))
+            if len(priority) >= self.batch_size:
+                break
+        selected = {item['path'] for item in priority}
+        return (priority + [item for item in rows if item['path'] not in selected])[:self.batch_size]
+
+    def _codex_state(self, path, located, project_id):
+        info = located.stat()
+        identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        cached = self._codex_headers.get(located)
+        if not cached or cached[0] != identity:
+            with open_transcript(path) as stream:
+                header = stream.readline(65537)
+            if len(header) > 65536:
+                return 'unsupported'
+            if not header.endswith(b'\n'):
+                return 'pending'
+            meta = json.loads(header)
+            cwd = meta.get('payload', {}).get('cwd')
+            if meta.get('type') != 'session_meta' or not isinstance(cwd, str) or not Path(cwd).is_absolute():
+                return 'unmatched'
+            if len(self._codex_headers) >= 50000:
+                self._codex_headers.clear()
+            self._codex_headers[located] = (identity, cwd)
+        else:
+            cwd = cached[1]
+        return 'accepted' if self.store.resolve_project(cwd) == project_id else 'unmatched'
+
     def _sources(self, discovered):
+        paths_by_project = self._codex_projects()
         sources = []
         for row in self.store.db.execute('SELECT * FROM discovery_roots WHERE enabled=1').fetchall():
             root = Path(row['root'])
@@ -237,14 +292,17 @@ class DiscoveryManager:
                 paths = discovered.get((row['root'], row['tool'], row['identity']), ())
                 if isinstance(paths, Exception):
                     raise paths
-                for path in paths:
-                    if self.stopping:
-                        return []
-                    self.store.db.execute('INSERT OR IGNORE INTO discovery_files(root_id,path,status) '
-                                          "VALUES(?,?,'pending')", (row['id'], str(path)))
-                candidates = self.store.db.execute(
-                    "SELECT * FROM discovery_files WHERE root_id=? AND status!='baseline' "
-                    'ORDER BY checked,path LIMIT ?', (row['id'], self.batch_size)).fetchall()
+                known = {item[0] for item in self.store.db.execute(
+                    "SELECT path FROM discovery_files WHERE root_id=?", (row['id'],))}
+                if self.stopping:
+                    return []
+                with self.store.transaction():
+                    self.store.db.executemany(
+                        "INSERT OR IGNORE INTO discovery_files(root_id,path,status) VALUES(?,?,'pending')",
+                        ((row['id'], path) for path in map(str, paths) if path not in known))
+                hints = paths_by_project.get(row['project_id']) if row['tool'] == 'codex' else None
+                candidates = self._candidates(row['id'], hints)
+                updates = []
                 for item in candidates:
                     if self.stopping:
                         return []
@@ -265,22 +323,13 @@ class DiscoveryManager:
                         elif row['tool'] == 'claude':
                             state = self._claude_file_state(path, row['project_id'])
                         else:
-                            with open_transcript(path) as stream:
-                                header = stream.readline(65537)
-                            if len(header) > 65536:
-                                state = 'unsupported'
-                            elif not header.endswith(b'\n'):
-                                state = 'pending'
-                            else:
-                                meta = json.loads(header)
-                                cwd = meta.get('payload', {}).get('cwd')
-                                state = ('accepted' if meta.get('type') == 'session_meta'
-                                         and isinstance(cwd, str) and Path(cwd).is_absolute()
-                                         and self.store.resolve_project(cwd) == row['project_id']
-                                         else 'unmatched')
+                            state = self._codex_state(path, located, row['project_id'])
                     except (OSError, ValueError, TypeError, AttributeError):
                         state = 'pending'
-                    self._file_state(row, path, item['status'], state)
+                    updates.append((path, item['status'], state))
+                with self.store.transaction():
+                    for path, previous, state in updates:
+                        self._file_state(row, path, previous, state)
                 for item in self.store.db.execute(
                     "SELECT path FROM discovery_files WHERE root_id=? AND status='accepted'", (row['id'],)
                 ).fetchall():

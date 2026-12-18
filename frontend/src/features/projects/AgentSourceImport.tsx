@@ -103,6 +103,19 @@ export function AgentSourceImport({projectId, projectPath, disabled, changed}: P
     <form onSubmit={event => {event.preventDefault(); if (!locked && text.trim()) void importSource('preview');}}>
       <label>{t("接入配置 JSON", "Configuration JSON")}<textarea rows={6} value={text} maxLength={configLimit} disabled={locked}
         onChange={event => {setText(event.target.value); setPreview(null); setDedicated(false); setError(''); setNotice('');}}/></label>
+      <label>{t('导入 JSON 配置','Import JSON configuration')}
+        <input type="file" disabled={locked} accept=".json" onChange={async e => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setPreview(null); setDedicated(false); setText(''); setNotice('');
+          if (file.size > configLimit) {setError(t('文件超过 32 KiB','File exceeds 32 KiB')); return;}
+          setBusy(true);
+          try {setText(await file.text()); setError('');}
+          catch (reason) {setError(errorText(reason));}
+          finally {setBusy(false);}
+        }}/>
+      </label>
       <button type="submit" className="button" disabled={locked || !text.trim()}>{t("预览接入配置", "Preview configuration")}</button>
     </form>
     {preview && <div className="source-row">

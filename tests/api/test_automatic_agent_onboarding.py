@@ -190,3 +190,26 @@ def test_relative_cwd_does_not_match_the_service_working_directory(tmp_path, mon
         Collector(store, [], discovery=discovery).scan_once()
         assert not store.export(project_id)['messages']
         assert store.status()['unassigned'] == 0
+
+
+@pytest.mark.parametrize('include_history', [True, False])
+def test_auto_project_uses_history_setting_for_new_claude_root(tmp_path, include_history):
+    config = _config(tmp_path)
+    config.auto_roots = [str(tmp_path)]
+    config.auto_history = include_history
+    config.claude_root.mkdir()
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    (config.claude_root / 'old.jsonl').write_text(json.dumps({
+        'type': 'user', 'sessionId': 'history', 'uuid': 'first', 'cwd': str(workspace),
+        'message': {'role': 'user', 'content': 'old conversation'},
+    }) + '\n', encoding='utf-8')
+    with closing(HubStore(tmp_path / 'hub.sqlite3')) as store:
+        project = store.create_project('Workspace', [str(workspace)])
+        store.db.execute('INSERT INTO auto_projects VALUES(?,?,0)', (project, str(workspace)))
+        discovery = DiscoveryManager(store)
+        _auto(discovery, config, project, ['claude'])
+        collector = Collector(store, [], discovery=discovery)
+        collector.scan_once()
+        collector.scan_once()
+        assert len(store.export(project)['messages']) == int(include_history)

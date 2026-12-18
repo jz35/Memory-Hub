@@ -44,20 +44,22 @@ class Collector:
         self.discovery, self.scout = discovery, scout
         self.stop = asyncio.Event()
         self._scan_lock = asyncio.Lock()
+        self.scan_requested = asyncio.Event()
 
     def scan_once(self):
         more = False
         if self.stop.is_set():
             return False
+        snapshot = None
         if self.scout:
             try:
-                self.scout.scan()
+                snapshot = self.scout.scan()
             except (OSError, ValueError) as exc:
                 self.store.diagnostic("auto-projects", "error", f"{type(exc).__name__}: {exc}")
         sources = list(self.sources)
         seen = {(s.tool, str(Path(s.path).resolve())) for s in sources}
         if self.discovery:
-            for discovered in self.discovery.sources():
+            for discovered in self.discovery.sources(snapshot):
                 if (discovered.tool, str(Path(discovered.path).resolve())) not in seen:
                     sources.append(discovered)
                     seen.add((discovered.tool, str(Path(discovered.path).resolve())))
@@ -594,7 +596,7 @@ class Collector:
     async def run(self):
         await self._scan()
         roots, watcher = None, None
-        changed = asyncio.Event()
+        changed = self.scan_requested
         on_macos = sys.platform == "darwin"
         rescan_seconds = MACOS_RESCAN_SECONDS if on_macos else 60
 
@@ -612,7 +614,7 @@ class Collector:
             try:
                 async for _ in awatch(
                     *paths,
-                    stop_event=self.stop,
+                    # Cancelling awatch sets its stop event. Keep it local to this watcher.
                     debounce=2000,
                     step=200,
                     # FSEvents can miss writes in background app sessions.

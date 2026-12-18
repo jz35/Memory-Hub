@@ -8,7 +8,6 @@ from starlette.responses import JSONResponse
 from ..config import APPEARANCE_THEMES
 from ..models import Source
 from ..runtime import ServiceUnavailable
-from .read import read_store
 
 UNKNOWN = "unknown action; see user guide for supported administration commands"
 
@@ -25,7 +24,7 @@ def bind_action(slot, browser, sync_status):
 
     async def scan(runtime, _body, _request):
         await runtime.collector._scan()
-        return JSONResponse(read_store(runtime, "status"))
+        return JSONResponse({"status": "scanned"})
 
     async def auto_settings(runtime, body, _request):
         roots = body["roots"]

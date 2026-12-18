@@ -126,7 +126,7 @@ def routes(slot, config, sessions, action):
         store = runtime.store
         with store.lock:
             discovery = runtime.discovery.status()
-            result = {**store.maintenance.status(include_projects=False), 'projects': project_state(store, config.cursor_root),
+            result = {**store.maintenance.status(include_projects=False, summary=True), 'projects': project_state(store, config.cursor_root),
                       'device_names': {p['device_id']: p['name'] for p in device_profiles(store)},
                       'discovery': discovery,
                       'agent_labels': {source['tool']: source['name'] for source in discovery if source.get('name')},
@@ -143,6 +143,16 @@ def routes(slot, config, sessions, action):
                       'version': __version__}
         result['integrations'] = runtime.integration.status()
         return JSONResponse(result)
+
+    @guarded
+    def diagnostics(request):
+        store = require_runtime(slot).store
+        params = request.query_params
+        with store.lock:
+            page = store.maintenance.diagnostic_page(
+                params.get('project_id'), int(params.get('offset', '0')), int(params.get('limit', '25')),
+                params.get('issues', '1') == '1')
+        return JSONResponse(page)
 
     @guarded
     def conversations(request):
@@ -269,6 +279,7 @@ def routes(slot, config, sessions, action):
             )
         else:
             result = await run_in_threadpool(project_onboarding.onboard_project, runtime.discovery, config, body)
+        runtime.collector.scan_requested.set()
         return JSONResponse(result)
 
     @guarded
@@ -295,12 +306,11 @@ def routes(slot, config, sessions, action):
             )
         else:
             raise ValueError('不支持的接入操作。')
+        if body.get('operation') == 'enable':
+            runtime.collector.scan_requested.set()
         return JSONResponse(result)
 
-    @guarded
-    async def discovery(request):
-        body = await request.json()
-        runtime = require_runtime(slot)
+    def change_discovery(runtime, body):
         manager = runtime.discovery
         with runtime.store.lock:
             operation = body.get('operation', 'register')
@@ -318,6 +328,16 @@ def routes(slot, config, sessions, action):
                 result = {'status': 'backfill_scheduled'}
             else:
                 raise ValueError('unsupported discovery operation')
+        return result
+
+    @guarded
+    async def discovery(request):
+        body = await request.json()
+        runtime = require_runtime(slot)
+        result = await run_in_threadpool(change_discovery, runtime, body)
+        if body.get('background') is True:
+            runtime.collector.scan_requested.set()
+            return JSONResponse(result, status_code=202)
         await runtime.collector._scan()
         return JSONResponse(result)
 
@@ -366,6 +386,7 @@ def routes(slot, config, sessions, action):
         ('collaboration', guarded(collaboration_endpoint(slot, sessions)), ['POST']),
         ('bootstrap', bootstrap, ['GET']),
         ('session', session, ['GET', 'POST']), ('sync', sync, ['GET', 'POST']), ('state', state, ['GET']),
+        ('diagnostics', diagnostics, ['GET']),
         ('conversations', conversations, ['GET']), ('messages', messages, ['GET']),
         ('search', search, ['GET']), ('topics', topics, ['GET']), ('overview', overview, ['GET']),
         ('handoffs', handoffs, ['GET']), ('handoffs', change_handoff, ['POST']),

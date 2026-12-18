@@ -134,6 +134,7 @@ def run_collaboration():
         button('协作看板').click()
         expect(page.locator('.cb-empty')).to_be_visible()
         expect(page.locator('.cb-card')).to_have_count(0)
+        page.get_by_role('button', name='全部项目').click()
         page.locator('.project-item').filter(has_text='B 协作验收').click()
         board()
         card = page.locator('.cb-card').filter(has_text='验证证据分页')
@@ -188,6 +189,7 @@ def run_collaboration():
         other = context.new_page()
         other.on('pageerror', lambda e: errors.append(str(e)))
         other.goto(URL + '/ui/')
+        other.get_by_role('button', name='全部项目').click()
         other.locator('.project-item').filter(has_text='B 协作验收').click()
         other.get_by_role('button', name='协作看板', exact=True).click()
         expect(other.get_by_label('项目范围', exact=True)).to_have_count(0)
@@ -291,10 +293,22 @@ def run_onboarding():
         assert next(item for item in redetection.value.json()['sources'] if item['tool'] == 'cursor')['status'] == 'paused'
         expect(cursor.get_by_role('button', name='开启', exact=True)).to_be_enabled()
         cursor.get_by_role('button', name='开启', exact=True).click()
+        expect(cursor.get_by_role('button', name='暂停', exact=True)).to_be_enabled()
+        pending = []
+        page.route('**/api/ui/discovery', lambda route: pending.append(route), times=1)
         for tool in ('codex', 'cursor', 'claude'):
-            source_rows.filter(has=page.locator(f'.tool-badge.{tool}')).get_by_role(
-                'button', name='补录历史', exact=True).click()
+            row = source_rows.filter(has=page.locator(f'.tool-badge.{tool}'))
+            with page.expect_request('**/api/ui/discovery'):
+                row.get_by_role('button', name='补录历史', exact=True).click()
+            if tool == 'codex':
+                expect(row.get_by_role('button', name='暂停', exact=True)).to_be_disabled()
+                expect(cursor.get_by_role('button', name='暂停', exact=True)).to_be_enabled()
+                pending.pop().continue_()
+            expect(row.get_by_role('button', name='暂停', exact=True)).to_be_enabled()
             expect(page.get_by_role('status').filter(has_text='历史补录已安排')).to_be_visible()
+        page.get_by_role('button', name='任务中心').click()
+        expect(page.get_by_role('heading', name='任务中心')).to_be_visible()
+        page.get_by_role('button', name='工具接入', exact=True).first.click()
         page.get_by_role('button', name='补扫本机记录', exact=True).click()
         expect(page.get_by_text('已完成一次补扫')).to_be_visible()
         page.get_by_role('button', name='项目对话', exact=True).click()
@@ -535,6 +549,7 @@ def run_context_menus():
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(launch)
         sidebar = page.get_by_role('navigation', name='项目', exact=True)
+        page.get_by_role('button', name='全部项目').click()
         project = sidebar.locator('.project-item').filter(has_text='Z 项目')
         expect(project).to_be_visible()
         more = sidebar.get_by_role('button', name='项目操作 · Z 项目')
@@ -575,6 +590,8 @@ def run_context_menus():
         sidebar.get_by_role('button', name='已归档项目').click()
         project.click(button='right')
         page.get_by_role('menuitem', name='取消归档').click()
+        expect(sidebar.get_by_role('button', name='已归档项目')).to_have_count(0)
+        page.get_by_role('button', name='全部项目').click()
         project.click()
 
         page.get_by_role('button', name='项目对话', exact=True).click()
@@ -662,6 +679,7 @@ def run_appearance():
         page.get_by_role('button', name='关闭设置', exact=True).click()
         expect(page.locator('html')).to_have_css('color-scheme', 'light')
         expect(page.locator('body')).to_have_css('background-color', 'rgb(255, 255, 255)')
+        page.get_by_role('button', name='全部项目').click()
         project_button = page.locator('.project-item').filter(has_text='Z 项目').first
         project_button.click(button='right')
         project_menu = page.get_by_role('menu')
@@ -680,7 +698,7 @@ def run_appearance():
         option = archive.locator('option[value="archived"]')
         expect(option).to_have_css('background-color', 'rgb(255, 255, 255)')
         expect(option).to_have_css('color', 'rgb(25, 25, 25)')
-        for name in ('显示子任务会话', '完整原文'):
+        for name in ('显示子任务会话',):
             check = page.get_by_role('checkbox', name=name, exact=True)
             expect(check).not_to_be_checked()
             expect(check).to_have_css('background-color', 'rgb(255, 255, 255)')
@@ -906,7 +924,9 @@ def run():
         capture('ui-tools.png')
         for i in range(31):
             rows = [{'type':'session_meta','payload':{'id':f'page-{i}','cwd':str(PROJECT)}},
-                    {'type':'response_item','payload':{'type':'message','role':'user','content':f'分页验收 {i}'}}]
+                    {'type':'response_item','payload':{'type':'message','role':'user','content':f'**分页验收 {i}**'}},
+                    {'type':'response_item','payload':{'type':'message','role':'assistant',
+                        'content':'`ok` $x^2$\n\n![external](https://example.invalid/image)\n\n' + 'line\n\n' * 80}}]
             (ROOT / f'codex/page-{i}.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in rows),encoding='utf-8')
         page.get_by_role('button', name='补扫本机记录', exact=True).click()
         expect(page.get_by_role('status').filter(has_text='已完成一次补扫')).to_be_visible()
@@ -943,6 +963,17 @@ def run():
         expect(page.locator('.session-card').first.locator('.tool-badge')).to_have_text('Codex')
         page.locator('.session-card').first.click()
         expect(page.locator('.message-text').first).to_contain_text('分页验收')
+        expect(page.locator('.message-text strong')).to_contain_text('分页验收')
+        expect(page.locator('.message-text code')).to_have_text('ok')
+        expect(page.locator('.message-text math')).to_have_count(1)
+        expect(page.locator('.message-text img')).to_have_count(0)
+        reader = page.locator('.reading .message-list')
+        reader.evaluate('el => el.scrollTop = 320')
+        page.wait_for_function("Object.keys(localStorage).some(k => k.startsWith('reader-position:') && localStorage[k] === '320')")
+        page.locator('.session-card').nth(1).click()
+        expect(reader).to_have_js_property('scrollTop', 0)
+        page.locator('.session-card').first.click()
+        expect(reader).to_have_js_property('scrollTop', 320)
         held['route'].fulfill(response=held['response'])
         page.wait_for_timeout(400)
         expect(page.locator('.message-text').filter(has_text='LATE_CURSOR_ONLY')).to_have_count(0)

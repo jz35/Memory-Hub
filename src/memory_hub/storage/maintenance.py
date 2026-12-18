@@ -9,13 +9,41 @@ class Maintenance:
     def __init__(self, store):
         self.store = store
 
-    def status(self, *, include_projects=True):
+    def diagnostic_page(self, project_id, offset, limit, issues_only):
+        if offset < 0 or not 1 <= limit <= 50:
+            raise ValueError("invalid diagnostic page")
+        clauses = []
+        args = []
+        if issues_only:
+            clauses.append("status IN ('error','warning','unavailable','quarantined')")
+        if project_id:
+            clauses.append("EXISTS (SELECT 1 FROM json_each(metadata,'$.project_ids') WHERE value=?)")
+            args.append(project_id)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        rows = self.store.db.execute(
+            "SELECT * FROM diagnostics" + where + " ORDER BY source_id LIMIT ? OFFSET ?",
+            (*args, limit + 1, offset),
+        ).fetchall()
+        return {"sources": self._diagnostics(rows[:limit]), "has_more": len(rows) > limit}
+
+    @staticmethod
+    def _diagnostics(rows):
         sources = []
-        for row in self.store.db.execute("SELECT * FROM diagnostics ORDER BY source_id"):
+        for row in rows:
             source = dict(row)
             metadata = json.loads(source.pop("metadata"))
             sources.append({**metadata, **source})
+        return sources
+
+    def status(self, *, include_projects=True, summary=False):
+        if summary:
+            sources = self._diagnostics(self.store.db.execute(
+                "SELECT * FROM diagnostics WHERE source_id LIKE 'discovery:%' "
+                "AND status IN ('error','warning','unavailable','quarantined') ORDER BY source_id"))
+        else:
+            sources = self._diagnostics(self.store.db.execute("SELECT * FROM diagnostics ORDER BY source_id"))
         return {
+            "source_counts": dict(self.store.db.execute("SELECT status,count(*) FROM diagnostics GROUP BY status")),
             **({"projects": self.store.list_projects()} if include_projects else {}),
             "unassigned": self.store.db.execute("SELECT count(*) FROM unassigned").fetchone()[0],
             "unassigned_sources": self.store.list_unassigned(),

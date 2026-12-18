@@ -1,5 +1,6 @@
 import {t} from '../i18n';
-import {date} from '../api/client';
+import {useEffect, useState} from 'react';
+import {api, date, params} from '../api/client';
 import {sessionToolLabels, type Project, type SourceDiagnostic} from '../api/types';
 
 const issueLabels: Record<string, string> = {
@@ -16,13 +17,29 @@ const statusLabels: Record<string, string> = {
 
 export function SourceDiagnostics({sources, projects, projectId}:
   {sources: SourceDiagnostic[]; projects: Project[]; projectId?: string}) {
-  const visible = sources.filter(item => item.status in statusLabels &&
-    (!projectId || item.project_ids?.includes(projectId)));
-  if (!visible.length && projectId) return null;
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<{sources: SourceDiagnostic[]; has_more: boolean}>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = params({offset, limit: 25, project_id: projectId || ''});
+    api<{sources: SourceDiagnostic[]; has_more: boolean}>('diagnostics?' + query, undefined, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return;
+        setPage(result);
+        setError('');
+      }).catch(reason => {if (!controller.signal.aborted) setError(String(reason));});
+    return () => controller.abort();
+  }, [offset, projectId, sources]);
+  const visible = page?.sources ?? [];
+  if (!visible.length && projectId && !offset && !error) return null;
 
   return <section className="settings-block source-diagnostics" aria-label={t("采集诊断", "Import diagnostics")}>
     <h3>{t("采集诊断", "Import diagnostics")}</h3>
-    {!visible.length && <p className="muted">{t("暂无采集告警。", "No import warnings.")}</p>}
+    {error && <p role="alert">{error}</p>}
+    {!!offset && <button className="button" onClick={() => setOffset(offset - 25)}>{t("上一页", "Previous")}</button>}
+    {page?.has_more && <button className="button" onClick={() => setOffset(offset + 25)}>{t("下一页", "Next")}</button>}
+    {page && !error && !visible.length && <p className="muted">{t("暂无采集告警。", "No import warnings.")}</p>}
     {visible.map(item => {
       const owners = projects.filter(project => item.project_ids?.includes(project.id)).map(project => project.name);
       const title = (item.code && issueLabels[item.code]) || statusLabels[item.status];
