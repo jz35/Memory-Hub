@@ -5,7 +5,7 @@ import sqlite3
 
 from starlette.responses import JSONResponse
 
-from ..config import APPEARANCE_THEMES
+from ..config import APPEARANCE_THEMES, HOOK_MODES
 from ..models import Source
 from ..runtime import ServiceUnavailable
 
@@ -180,6 +180,32 @@ def bind_action(slot, browser, sync_status):
             raise
         return {"ui_theme": theme}
 
+    def hook_settings(runtime, body, _request):
+        config = runtime.config
+        mode = body.get("hook_mode", config.hook_mode)
+        if mode not in HOOK_MODES:
+            raise ValueError("hook_mode must be basic, auto or strict")
+        overview = body.get("hook_overview_tokens", config.hook_overview_tokens)
+        prompt = body.get("hook_prompt_tokens", config.hook_prompt_tokens)
+        if type(overview) is not int or not 150 <= overview <= 2000:
+            raise ValueError("hook_overview_tokens must be between 150 and 2000")
+        if type(prompt) is not int or not 150 <= prompt <= 4000:
+            raise ValueError("hook_prompt_tokens must be between 150 and 4000")
+        prev = (config.hook_mode, config.hook_overview_tokens, config.hook_prompt_tokens)
+        config.hook_mode = mode
+        config.hook_overview_tokens = overview
+        config.hook_prompt_tokens = prompt
+        try:
+            config.save()
+        except OSError:
+            config.hook_mode, config.hook_overview_tokens, config.hook_prompt_tokens = prev
+            raise
+        return {
+            "hook_mode": config.hook_mode,
+            "hook_overview_tokens": config.hook_overview_tokens,
+            "hook_prompt_tokens": config.hook_prompt_tokens,
+        }
+
     def delete_preview(runtime, body, _request):
         return runtime.store.messages.deletion_preview(body["project_id"], body["message_ids"])
 
@@ -229,6 +255,7 @@ def bind_action(slot, browser, sync_status):
         "topic_archive": topic_archive,
         "handoff_settings": handoff_settings,
         "appearance_settings": appearance_settings,
+        "hook_settings": hook_settings,
         "delete_preview": delete_preview,
         "delete": delete,
         "export": export,

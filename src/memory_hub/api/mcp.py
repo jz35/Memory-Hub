@@ -162,6 +162,61 @@ def register_tools(mcp, slot, readonly):
         return mcp_write("update_handoff_status", handoff_id, status,
                          project_id=project_id, expected_status=expected_status)
 
+    @mcp.tool(annotations=readonly)
+    def list_memory_tasks(project_id: str, status: str | None = "active", limit: int = 20) -> dict:
+        """List tracked memory tasks and checkpoint status in an enabled project."""
+        return mcp_read("list_memory_tasks", project_id, status=status, limit=limit)
+
+    @mcp.tool(annotations=readonly)
+    def get_task_context(
+        project_id: str,
+        task_id: str | None = None,
+        query: str | None = None,
+        max_tokens: int = 800,
+    ) -> dict:
+        """Retrieve bounded task context combining the latest semantic and automatic checkpoints."""
+        return mcp_read("get_task_context", project_id, task_id=task_id, query=query, max_tokens=max_tokens)
+
+    @mcp.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False,
+    ))
+    def save_checkpoint(
+        project_id: str,
+        summary: str,
+        task_id: str | None = None,
+        title: str | None = None,
+        goal: str | None = None,
+        completed: list[str] | None = None,
+        decisions: list[str] | None = None,
+        remaining: list[str] | None = None,
+        files: list[str] | None = None,
+        evidence_refs: list[str] | None = None,
+        status: str = "active",
+        source_session_id: str | None = None,
+        tool: str = "unknown",
+    ) -> dict:
+        """Save a semantic task checkpoint (decisions, completed work, remaining steps and files).
+
+        Resolve the project before writing. This does not authorize code edits or external execution.
+        Controlled by the same local agent-write setting as handoffs.
+        """
+        return mcp_write(
+            "save_task_checkpoint",
+            project_id,
+            summary,
+            task_id=task_id,
+            title=title,
+            goal=goal,
+            completed=completed,
+            decisions=decisions,
+            remaining=remaining,
+            files=files,
+            evidence_refs=evidence_refs,
+            status=status,
+            source_session_id=source_session_id,
+            tool=tool,
+        )
+
     register_collaboration_tools(mcp, slot, readonly)
     allowed_projects = delegation_projects()
     if not allowed_projects:

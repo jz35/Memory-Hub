@@ -32,7 +32,8 @@ async def check_mcp(config, project_id):
                         'start_task', 'revise_task', 'list_tasks', 'get_task', 'wait_task',
                         'read_task_events', 'read_task_evidence', 'submit_review', 'cancel_task',
                         'list_available_agents', 'delegate_subtask', 'list_subtasks', 'get_task_result',
-                        'confirm_task_complete'}
+                        'confirm_task_complete', 'list_memory_tasks', 'get_task_context',
+                        'save_checkpoint'}
             if {tool.name for tool in tools.tools} != expected:
                 raise RuntimeError('MCP tool list is incomplete')
             result = await session.call_tool('search_context', {'project_id': project_id, 'query': '验证码'})

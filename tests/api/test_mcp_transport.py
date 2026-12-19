@@ -89,8 +89,11 @@ async def test_official_client_reads_history_and_respects_handoff_settings_over_
                     "list_handoffs",
                     "get_handoff",
                     "update_handoff_status",
+                    "list_memory_tasks",
+                    "get_task_context",
+                    "save_checkpoint",
                 }
-                writes = {"create_handoff", "update_handoff_status"}
+                writes = {"create_handoff", "update_handoff_status", "save_checkpoint"}
                 writes |= {"delegate_subtask", "start_task", "revise_task", "submit_review", "cancel_task", "confirm_task_complete"}
                 expected |= writes | {"list_available_agents", "list_subtasks", "list_tasks", "get_task", "get_task_result", "wait_task", "read_task_events", "read_task_evidence"}
                 if delegation:

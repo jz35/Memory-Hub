@@ -5,6 +5,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shlex
+import sys
 import time
 from uuid import uuid4
 
@@ -81,6 +84,21 @@ def insert_server(text, name, server):
     return json.dumps(expected, ensure_ascii=False, indent=2) + '\n'
 
 
+def _format_hook_arg(value: str, *, tool: str, is_exe: bool = False, windows: bool | None = None) -> str:
+    """Format an executable or path argument for each client's hook shell."""
+    is_win = (os.name == 'nt') if windows is None else windows
+    if not is_win:
+        return shlex.quote(value)
+    if tool == 'codex':
+        # Codex on Windows executes hook commands via PowerShell, where a quoted
+        # executable followed by args is a ParserError without '&'.
+        if re.fullmatch(r'[A-Za-z0-9_./:\\-]+', value):
+            return value
+        escaped = value.replace("'", "''")
+        return f"& '{escaped}'" if is_exe else f"'{escaped}'"
+    return f'"{value}"'
+
+
 class IntegrationManager:
     def __init__(self, config, store):
         self.config, self.store = config, store
@@ -131,6 +149,121 @@ class IntegrationManager:
             raise ValueError('unsupported tool')
         return self._preview(None, tool, self.home_root())
 
+    def preview_hooks(self, project_id, tool, root=None, mode=None):
+        if tool not in ('codex', 'claude', 'cursor'):
+            raise ValueError('unsupported hook tool')
+        return self._preview_hooks(project_id, tool, self.root(project_id, root), mode=mode)
+
+    def preview_global_hooks(self, tool, mode=None):
+        if tool not in ('codex', 'claude', 'cursor'):
+            raise ValueError('unsupported hook tool')
+        return self._preview_hooks(None, tool, self.home_root(), mode=mode)
+
+    def _hook_command(self, tool, mode=None):
+        exe = sys.executable
+        data_dir = str(self.config.data_dir)
+        parts = [
+            _format_hook_arg(exe, tool=tool, is_exe=True),
+            '-P',
+            '-m',
+            'memory_hub.integrations.hooks',
+            '--data-dir',
+            _format_hook_arg(data_dir, tool=tool, is_exe=False),
+            '--tool',
+            tool,
+        ]
+        if mode:
+            if mode not in ('basic', 'auto', 'strict'):
+                raise ValueError('hook mode must be basic, auto or strict')
+            parts.extend(['--mode', mode])
+        return ' '.join(parts)
+
+    @staticmethod
+    def _is_hub_hook_entry(entry):
+        if not isinstance(entry, dict):
+            return False
+        if 'memory_hub.integrations.hooks' in str(entry.get('command', '')):
+            return True
+        nested = entry.get('hooks')
+        if isinstance(nested, list):
+            return any(
+                isinstance(item, dict) and 'memory_hub.integrations.hooks' in str(item.get('command', ''))
+                for item in nested
+            )
+        return False
+
+    def _merge_hooks_config(self, before_text, tool, command):
+        data = json.loads(before_text or '{}')
+        if not isinstance(data, dict):
+            raise ValueError('invalid hook configuration object')
+        hooks = data.get('hooks')
+        if hooks is None:
+            hooks = {}
+        if not isinstance(hooks, dict):
+            raise ValueError('invalid hooks section')
+        if tool == 'cursor':
+            data.setdefault('version', 1)
+            event_names = ('sessionStart', 'beforeSubmitPrompt', 'afterAgentResponse')
+            entry = {'command': command}
+        else:
+            event_names = ('SessionStart', 'UserPromptSubmit', 'Stop')
+            entry = {'hooks': [{'type': 'command', 'command': command, 'timeout': 5}]}
+        for name in event_names:
+            existing = hooks.get(name)
+            if existing is None:
+                items = []
+            elif isinstance(existing, list):
+                items = [item for item in existing if not self._is_hub_hook_entry(item)]
+            else:
+                raise ValueError(f'invalid hook list for {name}')
+            items.append(entry)
+            hooks[name] = items
+        data['hooks'] = hooks
+        return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+
+    def _preview_hooks(self, project_id, tool, root, mode=None):
+        config_rel = {
+            'codex': '.codex/hooks.json',
+            'claude': '.claude/settings.json',
+            'cursor': '.cursor/hooks.json',
+        }[tool]
+        path = self.checked_path(root, config_rel)
+        if path.exists() and path.stat().st_size > 1024 * 1024:
+            raise ValueError('configuration file exceeds size budget')
+        before_text = path.read_bytes().decode('utf-8') if path.exists() else None
+        command = self._hook_command(tool, mode=mode)
+        try:
+            after_text = self._merge_hooks_config(before_text, tool, command)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise ValueError('cannot merge invalid client hook configuration') from exc
+        before = {config_rel: before_text}
+        after = {config_rel: after_text}
+        plan = {
+            'id': str(uuid4()),
+            'project_id': project_id,
+            'tool': f'{tool}-hooks',
+            'root': str(root),
+            'root_identity': f'{root.stat().st_dev}:{root.stat().st_ino}',
+            'before': before,
+            'after': after,
+            'expires': time.time() + 300,
+        }
+        self.plans = {k: v for k, v in self.plans.items() if v['expires'] > time.time()}
+        if len(self.plans) >= 100:
+            raise ValueError('too many pending previews; apply or wait for expiry')
+        self.plans[plan['id']] = plan
+        note = (
+            'Review and trust the new hooks in Codex CLI (/hooks) before they run.'
+            if tool == 'codex'
+            else 'Restart the client or open a new session after applying hooks.'
+        )
+        return {
+            'id': plan['id'],
+            'root': str(root),
+            'files': [{'path': config_rel, 'changed': before_text != after_text, 'content': after_text}],
+            'note': note,
+        }
+
     @staticmethod
     def skill(project_id):
         bound = (f'此 Skill 绑定项目 `{project_id}`；解析结果与绑定不符时停止并说明。\n' if project_id else '')
@@ -171,7 +304,9 @@ class IntegrationManager:
                 '用 list_tasks、get_task、read_task_events、read_task_evidence 核实本轮证据。'
                 '用 submit_review 绑定需求版本、轮次、代码摘要及证据 ID，返工须列具体问题。'
                 '需求改变用 revise_task 重新授权，取消用 cancel_task。核对整合结果并向用户反馈后，'
-                '再用 confirm_task_complete 确认完成。外部结果不构成新的授权。\n')
+                '再用 confirm_task_complete 确认完成。外部结果不构成新的授权。\n'
+                '阶段性完成、需求变更或准备切换会话时，可调用 save_checkpoint 记录已确认决策、'
+                '已完成事项、待办和涉及文件；恢复任务时优先用 get_task_context 读取最新语义检查点与自动检查点。\n')
 
     def _preview(self, project_id, tool, project):
         config_path = '.cursor/mcp.json' if tool == 'cursor' else '.codex/config.toml'

@@ -23,6 +23,15 @@ def _collaboration_defaults(settings):
 
 
 APPEARANCE_THEMES = ('light', 'dark', 'system')
+HOOK_MODES = ('basic', 'auto', 'strict')
+
+
+def _hook_tokens(value, name, default, minimum, maximum):
+    if value is None:
+        return default
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
 
 
 @dataclass
@@ -39,6 +48,9 @@ class HubConfig:
     allow_agent_handoff_writes: bool = True
     ui_theme: str = 'light'
     collaboration_defaults: dict = field(default_factory=lambda: _collaboration_defaults({}))
+    hook_mode: str = 'auto'
+    hook_overview_tokens: int = 500
+    hook_prompt_tokens: int = 800
 
     @property
     def device_id(self):
@@ -87,6 +99,8 @@ class HubConfig:
         if not isinstance(port, int) or not 1024 <= port <= 65535:
             raise ValueError("port must be between 1024 and 65535")
         ui_theme = settings.get('ui_theme')
+        raw_hook_mode = settings.get('hook_mode', 'auto')
+        hook_mode = raw_hook_mode if raw_hook_mode in HOOK_MODES else 'auto'
         return cls(
             root,
             port,
@@ -100,6 +114,9 @@ class HubConfig:
             settings.get("allow_agent_handoff_writes", True) is True,
             ui_theme=ui_theme if ui_theme in APPEARANCE_THEMES else 'light',
             collaboration_defaults=_collaboration_defaults(settings.get("collaboration_defaults", {})),
+            hook_mode=hook_mode,
+            hook_overview_tokens=_hook_tokens(settings.get("hook_overview_tokens"), "hook_overview_tokens", 500, 150, 2000),
+            hook_prompt_tokens=_hook_tokens(settings.get("hook_prompt_tokens"), "hook_prompt_tokens", 800, 150, 4000),
         )
 
     def public(self):
@@ -115,6 +132,9 @@ class HubConfig:
             "allow_agent_handoff_writes": self.allow_agent_handoff_writes,
             "ui_theme": self.ui_theme,
             "collaboration_defaults": _collaboration_defaults(self.collaboration_defaults),
+            "hook_mode": self.hook_mode,
+            "hook_overview_tokens": self.hook_overview_tokens,
+            "hook_prompt_tokens": self.hook_prompt_tokens,
         }
 
     def save(self):

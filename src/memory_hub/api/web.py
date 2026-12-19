@@ -133,6 +133,8 @@ def routes(slot, config, sessions, action):
                       'last_mcp_call': runtime.last_mcp_call,
                       'allow_agent_handoff_writes': config.allow_agent_handoff_writes,
                       'ui_theme': config.ui_theme,
+                      'hook_mode': config.hook_mode,
+                      'hooks': store.task_memory.hook_status(),
                       'collaboration': {pid: capability(enabled)
                                         for pid, enabled in store.collaboration.enabled_policies().items()},
                       'defaults': {'codex_root': str(config.codex_root),
@@ -354,6 +356,10 @@ def routes(slot, config, sessions, action):
                 result = manager.preview(body['project_id'], body['tool'], body.get('root'))
             elif operation == 'preview_global':
                 result = manager.preview_global(body['tool'])
+            elif operation == 'preview_hooks':
+                result = manager.preview_hooks(body['project_id'], body['tool'], body.get('root'), body.get('mode'))
+            elif operation == 'preview_global_hooks':
+                result = manager.preview_global_hooks(body['tool'], body.get('mode'))
             elif operation == 'apply':
                 result = manager.apply(body['id'])
             elif operation == 'restore':
