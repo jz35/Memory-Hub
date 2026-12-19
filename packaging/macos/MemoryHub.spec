@@ -34,7 +34,24 @@ exe = EXE(
     strip=False, upx=False, console=False, argv_emulation=False,
     target_arch=platform.machine(), codesign_identity=None, entitlements_file=None,
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='MemoryHub-macos')
+hook_a = Analysis(
+    [str(root / 'packaging/hook_entry.py')],
+    pathex=[str(root / 'src')], binaries=[], datas=[], hiddenimports=[],
+    excludes=[
+        'webview', 'AppKit', 'Foundation', 'WebKit', 'Quartz', 'uvicorn', 'starlette',
+        'mcp', 'jieba', 'httpx', 'watchfiles', 'PIL', 'pytest', 'ruff', 'tkinter',
+    ], noarchive=False,
+)
+hook_pyz = PYZ(hook_a.pure)
+hook_exe = EXE(
+    hook_pyz, hook_a.scripts, [], exclude_binaries=True, name='memory-hub-hook', debug=False,
+    strip=False, upx=False, console=True, argv_emulation=False,
+    target_arch=platform.machine(), codesign_identity=None, entitlements_file=None,
+)
+coll = COLLECT(
+    exe, a.binaries, a.datas, hook_exe, hook_a.binaries, hook_a.datas,
+    strip=False, upx=False, name='MemoryHub-macos',
+)
 app = BUNDLE(
     coll, name='Memory Hub.app', icon=str(root / 'packaging/macos/memory-hub.icns'),
     bundle_identifier='io.memoryhub.desktop', version=app_version,

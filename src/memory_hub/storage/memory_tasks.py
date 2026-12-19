@@ -630,6 +630,17 @@ class TaskMemory:
                 lines.append(f"{idx}. {task['id']} {task['title']} {tag}{tool_note}")
                 if task["latest_summary"]:
                     lines.append(f"   {task['latest_summary'][:120]}")
+                if idx == 1 and task.get("last_semantic_checkpoint_id"):
+                    sem = _unpack_checkpoint(
+                        self._checkpoint_row(project_id, task["last_semantic_checkpoint_id"])
+                    )
+                    if sem:
+                        if sem.get("decisions"):
+                            lines.append("   Decisions: " + "; ".join(sem["decisions"][:2])[:180])
+                        if sem.get("remaining"):
+                            lines.append("   Remaining: " + "; ".join(sem["remaining"][:2])[:180])
+                        if sem.get("files"):
+                            lines.append("   Files: " + ", ".join(sem["files"][:5])[:160])
                 if task["semantic_status"] == "incomplete" and task["checkpoint_recommended"]:
                     lines.append(
                         f"   (unsaved changes: {task['files_modified_since_semantic']} files, "

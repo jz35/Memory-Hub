@@ -314,6 +314,28 @@ def test_low_budget_prioritizes_decisions_remaining_files_and_notes_omissions(tm
         hub.close()
 
 
+def test_project_overview_includes_top_task_highlights(tmp_path):
+    hub, pid, _ = _make_store(tmp_path)
+    try:
+        hub.save_task_checkpoint(
+            pid,
+            "Planned TTL update and atomic CAS check.",
+            title="Lab verify TTL plan",
+            decisions=["DECISION-TOP-123: shorten TTL to 300s"],
+            remaining=["NEXT-TOP-456: add atomic CAS"],
+            files=["lab_verify.py"],
+            tool="codex",
+        )
+        overview = hub.task_memory.project_overview(pid, max_tokens=500)
+        assert overview["estimated_tokens"] <= 500
+        text = overview["rendered_context"]
+        assert "DECISION-TOP-123" in text
+        assert "NEXT-TOP-456" in text
+        assert "lab_verify.py" in text
+    finally:
+        hub.close()
+
+
 def test_token_estimator_and_truncator_handle_cjk():
     sample = "中文测试文本" * 50 + " english words " * 50
     truncated, was_truncated = truncate_to_tokens(sample, 120)

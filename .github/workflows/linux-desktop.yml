@@ -29,6 +29,8 @@ jobs:
           bash scripts/build_linux.sh
           sudo apt-get install -y ./dist/MemoryHub-v*-Linux-amd64.deb
           memory-hub-desktop --self-test --report "$RUNNER_TEMP/linux-self-test.json"
+          memory-hub-hook --status --data-dir "$RUNNER_TEMP/hook-smoke" | grep -q '"offline"'
+          printf '{}' | memory-hub-hook --data-dir "$RUNNER_TEMP/hook-smoke" --tool codex
       - name: Launch, close and relaunch in a Linux graphical session
         run: |
           xvfb-run -a dbus-run-session -- bash -euo pipefail <<'EOF'

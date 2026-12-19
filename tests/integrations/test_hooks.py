@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 from memory_hub.config import HubConfig
-from memory_hub.integrations.clients import IntegrationManager, _format_hook_arg
+from memory_hub.integrations.clients import IntegrationManager, _format_hook_arg, _resolve_hook_invocation
 from memory_hub.integrations.hooks import (
     HookSpool,
     format_hook_output,
@@ -238,3 +238,55 @@ def test_hook_command_quoting_windows_powershell_and_posix(tmp_path):
             assert proc.returncode == 0, proc.stderr
         finally:
             store.close()
+
+
+def test_resolve_hook_invocation_and_entry_detection(tmp_path):
+    # Frozen Windows install with spaces -> PowerShell '&' invocation to sibling helper exe.
+    assert _resolve_hook_invocation(
+        "codex",
+        frozen=True,
+        executable=r"C:\Program Files\Memory Hub\MemoryHub.exe",
+        windows=True,
+    ) == [r"& 'C:\Program Files\Memory Hub\memory-hub-hook.exe'"]
+
+    # Frozen macOS app bundle -> POSIX-quoted sibling helper binary.
+    assert _resolve_hook_invocation(
+        "claude",
+        frozen=True,
+        executable="/Applications/Memory Hub.app/Contents/MacOS/MemoryHub",
+        windows=False,
+    ) == ["'/Applications/Memory Hub.app/Contents/MacOS/memory-hub-hook'"]
+
+    # Linux .deb install -> /usr/bin/memory-hub-hook when present.
+    deb_bin = tmp_path / "memory-hub-hook"
+    deb_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert _resolve_hook_invocation(
+        "codex",
+        frozen=False,
+        executable="/usr/bin/python3",
+        module_file="/opt/memory-hub/memory_hub/integrations/clients.py",
+        linux_bin=deb_bin,
+        windows=False,
+    ) == [str(deb_bin)]
+
+    # Source checkout -> python -P -m memory_hub.integrations.hooks.
+    assert _resolve_hook_invocation(
+        "codex",
+        frozen=False,
+        executable=r"D:\venv\Scripts\python.exe",
+        windows=True,
+    ) == [r"D:\venv\Scripts\python.exe", "-P", "-m", "memory_hub.integrations.hooks"]
+
+    # Existing-entry detection recognizes both packaged helper and module invocations.
+    assert IntegrationManager._is_hub_hook_entry(
+        {"command": "'/Applications/Memory Hub.app/Contents/MacOS/memory-hub-hook' --tool cursor"}
+    )
+    assert IntegrationManager._is_hub_hook_entry(
+        {"hooks": [{"type": "command", "command": "/usr/bin/memory-hub-hook --data-dir /tmp/h --tool codex"}]}
+    )
+    assert IntegrationManager._is_hub_hook_entry(
+        {"hooks": [{"type": "command", "command": "python -P -m memory_hub.integrations.hooks --tool claude"}]}
+    )
+    assert not IntegrationManager._is_hub_hook_entry(
+        {"hooks": [{"type": "command", "command": "echo keep-me"}]}
+    )
