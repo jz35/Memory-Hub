@@ -10,6 +10,7 @@ from .database import Database
 from .handoffs import Handoffs
 from .ingest import IngestState
 from .maintenance import Maintenance
+from .memory_tasks import TaskMemory
 from .messages import Messages
 from .projects import Projects
 from .topics import Topics
@@ -27,6 +28,7 @@ class HubStore:
         self.messages = Messages(self)
         self.topics = Topics(self)
         self.handoffs = Handoffs(self)
+        self.task_memory = TaskMemory(self)
         self.agent_runs = AgentRuns(self)
         self.collaboration = Collaboration(self)
         self.conversations = Conversations(self)
@@ -163,6 +165,15 @@ class HubStore:
 
     def update_handoff_status(self, *args, **kwargs):
         return self.handoffs.set_status(*args, **kwargs)
+
+    def list_memory_tasks(self, *args, **kwargs):
+        return self.task_memory.list_tasks(*args, **kwargs)
+
+    def get_task_context(self, *args, **kwargs):
+        return self.task_memory.get_task_context(*args, **kwargs)
+
+    def save_task_checkpoint(self, *args, **kwargs):
+        return self.task_memory.save_semantic_checkpoint(*args, **kwargs)
 
     def delete_messages(self, project_id, message_ids, *, _sync_import=False):
         return self.messages.delete(project_id, message_ids, _sync_import=_sync_import)

@@ -4,6 +4,11 @@ User-facing changes by release. See [all releases](https://github.com/jz35/Memor
 
 ## 0.7.3 · Local build
 
+- Deterministic lifecycle hooks (`memory-hub hook` / `memory-hub-hook`) with dual-layer task checkpoints (Schema v22), MCP `list_memory_tasks` / `get_task_context` / `save_checkpoint`, and offline spool/cache resilience.
+- Project-scoped hook preview, apply and restore for Codex, Claude Code and Cursor, with `basic` / `auto` / `strict` modes and observed activity on the Tools page.
+
+新增确定性生命周期 Hook（`memory-hub hook` / `memory-hub-hook`）与双层任务检查点（Schema v22），提供 MCP `list_memory_tasks` / `get_task_context` / `save_checkpoint` 工具及离线队列与缓存降级。支持 Codex、Claude Code 和 Cursor 的项目级 Hook 预览、应用与回滚，并在「工具接入」页提供 `basic` / `auto` / `strict` 模式切换与触发状态展示。
+
 - Source controls operate independently. The task center shows import progress and supports pausing and resuming sources.
 - The conversation reader renders Markdown for both speakers, with an outline and saved reading positions.
 

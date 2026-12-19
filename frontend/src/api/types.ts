@@ -47,7 +47,24 @@ export type SourceDiagnostic = {
   uncertain_count?: number;
 };
 export type AppearanceTheme = 'light' | 'dark' | 'system';
-export type HubState = {collaboration: Record<string, CollaborationCapability>; projects: Project[]; device_names: Record<string, string>; messages: number; sources: SourceDiagnostic[]; discovery: Discovery[]; agent_labels: Record<string, string>; integrations: Installation[]; defaults: {codex_root: string; cursor_root: string; claude_root: string}; auto: {roots: string[]; include_history: boolean; projects: AutoProject[]}; last_mcp_call?: {time: string; method: string}; allow_agent_handoff_writes: boolean; ui_theme: AppearanceTheme};
+export type HookMode = 'basic' | 'auto' | 'strict';
+export type HookActivity = {
+  project_id: string;
+  tool: string;
+  event: string;
+  mode: HookMode;
+  native_session_id: string;
+  last_context_digest: string;
+  status: string;
+  detail: string;
+  updated_at: string;
+};
+export type HookStatusSummary = {
+  activity: HookActivity[];
+  active_tasks: Record<string, number>;
+  latest_checkpoints: Record<string, {automatic?: string; semantic?: string}>;
+};
+export type HubState = {collaboration: Record<string, CollaborationCapability>; projects: Project[]; device_names: Record<string, string>; messages: number; sources: SourceDiagnostic[]; discovery: Discovery[]; agent_labels: Record<string, string>; integrations: Installation[]; defaults: {codex_root: string; cursor_root: string; claude_root: string}; auto: {roots: string[]; include_history: boolean; projects: AutoProject[]}; last_mcp_call?: {time: string; method: string}; allow_agent_handoff_writes: boolean; ui_theme: AppearanceTheme; hook_mode?: HookMode; hooks?: HookStatusSummary};
 export type Conversation = {
   id: string;
   archived: boolean;

@@ -35,6 +35,7 @@ from ..sync.controls import SyncControls
 from ..sync.worker import SyncWorker
 from .admin import bind_action
 from .auth import LocalAuth
+from .hooks import hook_routes
 from .mcp import register_tools
 from .web import BrowserSessions, routes as browser_routes
 
@@ -200,6 +201,7 @@ def create_app(config, *, delivery=None):
             Route("/admin/ready", ready),
             Route("/admin/status", status),
             Route("/admin/action", action, methods=["POST"]),
+            *hook_routes(slot, config),
             *browser_routes(slot, config, browser, action),
             Route("/ui/", themed_index),
             Route("/ui/index.html", themed_index),

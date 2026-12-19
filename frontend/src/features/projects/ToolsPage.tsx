@@ -1,7 +1,7 @@
 import {t} from '../../i18n';
 import {useState, type FormEvent, type ReactNode} from 'react';
 import {api} from '../../api/client';
-import {sessionToolLabels, type AutoOnboardingState, type BuiltInAgent, type CursorCandidate, type HubState, type Installation, type Preview, type Project} from '../../api/types';
+import {sessionToolLabels, type AutoOnboardingState, type BuiltInAgent, type CursorCandidate, type HookMode, type HubState, type Installation, type Preview, type Project} from '../../api/types';
 import {Icon} from '../../components/Icon';
 import {scanProgress} from '../../components/scanProgress';
 import {SourceDiagnostics} from '../../components/SourceDiagnostics';
@@ -46,6 +46,15 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
     const plan = await api<Preview>('integration', {operation: 'preview', project_id: projectId, tool, root: targetRoot});
     setPreview({root: targetRoot, plan});
   });
+  const loadHookPreview = (tool: BuiltInAgent) => void operate("preview-hooks-" + tool, async () => {
+    setPreview(null);
+    const plan = await api<Preview>('integration', {operation: 'preview_hooks', project_id: projectId, tool, root: targetRoot});
+    setPreview({root: targetRoot, plan});
+  });
+  const hookMode: HookMode = hub.hook_mode || 'auto';
+  const hookActivity = (hub.hooks?.activity || []).filter(item => item.project_id === projectId);
+  const activeTaskCount = hub.hooks?.active_tasks?.[projectId] || 0;
+  const projectCheckpoints = hub.hooks?.latest_checkpoints?.[projectId];
   const submit = (event: FormEvent<HTMLFormElement>, tool: string) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -164,6 +173,31 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
       disabled={!selected.enabled || !targetRoot} changed={refreshSources}/>
     <div className="section-title compact"><h3>{t("发现来源", "Discovery sources")}</h3><p>{t("开启后新增会话自动进入项目。关闭发现不会删除已保存的原文。", "New chats will appear automatically. Disabling discovery keeps saved transcripts.")}</p></div>
     {builtInSources.map(item => <div className="source-row" key={item.id}><span className={'tool-badge ' + item.tool}>{sessionToolLabels[item.tool] || item.name || item.tool}</span><div><strong>{item.enabled ? (item.has_messages ? t("已采集到会话", "Chats imported") : item.counts.pending ? t("正在检查日志", "Checking logs") : item.counts.baseline ? t("可补录历史", "History available") : t("发现已开启，等待新会话", "Discovery on, waiting for chats")) : t("发现已暂停", "Discovery paused")}</strong><code>{item.root}</code><small>{scanProgress(item.counts)}</small><small>{Object.entries(item.counts).map(([key, value]) => `${key}: ${value}`).join(' · ') || t("等待新会话", "Waiting for chats")}</small></div><button className="button subtle" disabled={pending.has(item.id)} onClick={() => void operate(item.id, async () => {await apiPost('discovery', {background: true, operation: 'backfill', id: item.id});}, t("历史补录已安排", "Import scheduled"))}>{t("补录历史", "Import history")}</button><button className="button" disabled={pending.has(item.id)} onClick={() => void operate(item.id, async () => {await apiPost('discovery', {background: true, operation: 'toggle', id: item.id, enabled: !item.enabled});})}>{item.enabled ? t("暂停", "Pause") : t("开启", "Enable")}</button></div>)}
+    <div className="connection-check"><div><h3>{t("自动记忆 Hook", "Automatic memory hooks")}</h3><p>{t("在会话开始、提问和回复结束时自动加载上下文并保存检查点。", "Load context on session start/prompt and save automatic checkpoints on stop.")}</p><small>{t("活跃记忆任务：", "Active memory tasks: ")}{activeTaskCount}{projectCheckpoints?.semantic ? ` · ${t("语义检查点：", "Semantic: ")}${date(projectCheckpoints.semantic)}` : ''}{projectCheckpoints?.automatic ? ` · ${t("自动检查点：", "Automatic: ")}${date(projectCheckpoints.automatic)}` : ''}</small></div>
+      <label>{t("运行模式", "Mode")}
+        <select value={hookMode} disabled={pending.has('hook-mode')} onChange={event => {
+          const nextMode = event.target.value as HookMode;
+          void operate('hook-mode', async () => {
+            await apiPost('action', {action: 'hook_settings', hook_mode: nextMode});
+          }, t("Hook 模式已更新", "Hook mode updated"));
+        }}>
+          <option value="basic">{t("基础（仅观察）", "Basic (observe only)")}</option>
+          <option value="auto">{t("自动（推荐）", "Auto (recommended)")}</option>
+          <option value="strict">{t("严格（结束前提醒补保存）", "Strict (prompt once before stop)")}</option>
+        </select>
+      </label>
+    </div>
+    <div className="settings-block">
+      <div className="inline-actions">
+        {builtInAgents.map(tool => <button key={tool} type="button" className="button"
+          disabled={pending.has('preview-hooks-' + tool) || !selected.enabled || !targetRoot}
+          onClick={() => loadHookPreview(tool)}>{t("预览 ", "Preview ")}{sessionToolLabels[tool]} Hook</button>)}
+      </div>
+      {hookActivity.length > 0 ? hookActivity.map(item => <div className="source-row" key={`${item.tool}:${item.event}`}>
+        <span className={'tool-badge ' + item.tool}>{sessionToolLabels[item.tool] || item.tool}</span>
+        <div><strong>{item.event} · {item.status}</strong><small>{date(item.updated_at)}{item.detail ? ` · ${item.detail}` : ''}</small></div>
+      </div>) : <small className="muted">{t("此项目尚未观察到 Hook 触发。", "No hook events observed for this project yet.")}</small>}
+    </div>
     <div className="connection-check"><div><h3>{t("连接检查", "Connection check")}</h3><p>{t("配置写入、MCP 可达和 Agent 实际查询是三个不同状态。", "Configuration, MCP availability and agent queries are checked separately.")}</p><small>{hub.last_mcp_call ? `${t('服务实际收到查询：', 'Query received: ')}${date(hub.last_mcp_call.time)} · ${hub.last_mcp_call.method}${t('（不证明特定客户端身份）', ' (client identity not verified)')}` : t("尚未观察到 MCP 工具查询", "No MCP query observed")}</small></div><button className="button" disabled={pending.has("probe")} onClick={() => void operate("probe", async () => {await apiPost('integration', {operation: 'probe'});}, t("MCP 服务连接检查通过；请在实际 Agent 中验证 Recall Skill", "MCP connected. Verify the Recall Skill in your agent."))}>{t("检查 MCP 连接", "Check MCP connection")}</button></div>
     {hub.integrations.filter(item => item.project_id === projectId).map(installationRow)}
     <SourceDiagnostics key={projectId} sources={hub.sources} projects={hub.projects} projectId={projectId}/>

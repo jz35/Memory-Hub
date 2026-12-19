@@ -6,9 +6,6 @@ import sys
 from urllib.request import Request
 from urllib.error import HTTPError
 
-import uvicorn
-
-from .api.app import create_app
 from .config import HubConfig, InstanceLock
 from .storage.migrations import SCHEMA_VERSION
 
@@ -33,13 +30,40 @@ def main(argv=None):
     action.add_argument("--output", help="save response locally; .md exports readable conversation text")
     restore = sub.add_parser("restore", help="restore a backup while the service is stopped")
     restore.add_argument("--backup", required=True)
+    hook = sub.add_parser("hook", help="run deterministic lifecycle hook bridge from stdin JSON")
+    hook.add_argument("--tool", choices=("auto", "codex", "claude", "cursor"), default="auto")
+    hook.add_argument("--mode", choices=("basic", "auto", "strict"), default=None)
+    hook.add_argument("--timeout", type=float, default=1.5)
+    hook.add_argument("--max-tokens", type=int, default=None)
+    hook_flush = sub.add_parser("hook-flush", help="flush offline spooled hook events")
+    hook_flush.add_argument("--timeout", type=float, default=3.0)
+    sub.add_parser("hook-status", help="show hook service status and offline queue depth")
     args = parser.parse_args(argv)
     try:
+        if args.command == "hook":
+            from .integrations.hooks import cli_main as hook_cli_main
+            hook_args = ["--data-dir", args.data_dir, "--tool", args.tool, "--timeout", str(args.timeout)]
+            if args.mode:
+                hook_args.extend(["--mode", args.mode])
+            if args.max_tokens is not None:
+                hook_args.extend(["--max-tokens", str(args.max_tokens)])
+            return hook_cli_main(hook_args)
+        if args.command == "hook-flush":
+            from .integrations.hooks import flush_spool_cli
+            output(flush_spool_cli(args.data_dir, timeout=args.timeout))
+            return 0
+        if args.command == "hook-status":
+            from .integrations.hooks import status_hook_cli
+            output(status_hook_cli(args.data_dir))
+            return 0
         if args.command == "init":
             output(HubConfig.initialize(args.data_dir).public())
             return 0
         config = HubConfig.load(args.data_dir)
         if args.command == "serve":
+            import uvicorn
+            from .api.app import create_app
+
             uvicorn.run(
                 create_app(config), host="127.0.0.1", port=config.port, log_level="warning", access_log=False
             )

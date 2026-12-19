@@ -10,7 +10,9 @@ from .project_stats import install as v20_schema
 
 from .delegation import install as v21_schema
 
-SCHEMA_VERSION = 21
+from .memory_tasks import install as v22_schema
+
+SCHEMA_VERSION = 22
 
 
 def sync_identity_schema(db):
@@ -284,7 +286,8 @@ def v19_schema(db):
 MIGRATIONS = {3: sync_identity_schema, 4: sync_queue_schema, 5: sync_client_schema,
               6: sync_parking_schema, 7: v7_schema, 8: v8_schema, 9: v9_schema, 10: v10_schema,
               11: v11_schema, 12: v12_schema, 13: v13_schema, 14: v14_schema, 15: v15_schema,
-              16: v16_schema, 17: v17_schema, 18: v18_schema, 19: v19_schema, 20: v20_schema, 21: v21_schema}
+              16: v16_schema, 17: v17_schema, 18: v18_schema, 19: v19_schema, 20: v20_schema, 21: v21_schema,
+              22: v22_schema}
 
 
 def _backup(path, version):
