@@ -30,6 +30,8 @@ mkdir -p work
 "$Python" -m PyInstaller --noconfirm --clean packaging/macos/MemoryHub.spec
 App="$RepoRoot/dist/Memory Hub.app"
 "$App/Contents/MacOS/MemoryHub" --self-test --report "$RepoRoot/dist/macos-self-test.json"
+printf '{}' | "$App/Contents/MacOS/memory-hub-hook" --data-dir "$RepoRoot/work/hook-smoke" --tool codex
+"$App/Contents/MacOS/memory-hub-hook" --status --data-dir "$RepoRoot/work/hook-smoke" | grep -q '"offline"'
 /usr/bin/codesign --verify --deep --strict "$App"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$App" "$RepoRoot/dist/MemoryHub-macOS-$(uname -m).zip"
 echo "Built and self-tested: $App"

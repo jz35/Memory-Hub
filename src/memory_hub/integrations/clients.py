@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shlex
 import sys
@@ -99,6 +99,32 @@ def _format_hook_arg(value: str, *, tool: str, is_exe: bool = False, windows: bo
     return f'"{value}"'
 
 
+def _resolve_hook_invocation(
+    tool: str,
+    *,
+    frozen: bool | None = None,
+    executable: str | None = None,
+    module_file: str | None = None,
+    linux_bin: Path | None = None,
+    windows: bool | None = None,
+) -> list[str]:
+    """Return the argv prefix that invokes the hook bridge for source or packaged installs."""
+    is_win = (os.name == 'nt') if windows is None else windows
+    is_frozen = getattr(sys, 'frozen', False) if frozen is None else frozen
+    exe = sys.executable if executable is None else executable
+    if is_frozen:
+        helper_name = 'memory-hub-hook.exe' if is_win else 'memory-hub-hook'
+        path_cls = PureWindowsPath if is_win else PurePosixPath
+        helper = str(path_cls(exe).with_name(helper_name))
+        return [_format_hook_arg(helper, tool=tool, is_exe=True, windows=is_win)]
+    if not is_win:
+        mod_path = PurePosixPath(module_file or __file__.replace('\\', '/'))
+        deb_helper = linux_bin or Path('/usr/bin/memory-hub-hook')
+        if mod_path.is_relative_to(PurePosixPath('/opt/memory-hub')) and deb_helper.is_file():
+            return [str(deb_helper)]
+    return [_format_hook_arg(exe, tool=tool, is_exe=True, windows=is_win), '-P', '-m', 'memory_hub.integrations.hooks']
+
+
 class IntegrationManager:
     def __init__(self, config, store):
         self.config, self.store = config, store
@@ -160,13 +186,9 @@ class IntegrationManager:
         return self._preview_hooks(None, tool, self.home_root(), mode=mode)
 
     def _hook_command(self, tool, mode=None):
-        exe = sys.executable
         data_dir = str(self.config.data_dir)
         parts = [
-            _format_hook_arg(exe, tool=tool, is_exe=True),
-            '-P',
-            '-m',
-            'memory_hub.integrations.hooks',
+            *_resolve_hook_invocation(tool),
             '--data-dir',
             _format_hook_arg(data_dir, tool=tool, is_exe=False),
             '--tool',
@@ -182,12 +204,17 @@ class IntegrationManager:
     def _is_hub_hook_entry(entry):
         if not isinstance(entry, dict):
             return False
-        if 'memory_hub.integrations.hooks' in str(entry.get('command', '')):
+        cmd = str(entry.get('command', ''))
+        if 'memory_hub.integrations.hooks' in cmd or 'memory-hub-hook' in cmd:
             return True
         nested = entry.get('hooks')
         if isinstance(nested, list):
             return any(
-                isinstance(item, dict) and 'memory_hub.integrations.hooks' in str(item.get('command', ''))
+                isinstance(item, dict)
+                and (
+                    'memory_hub.integrations.hooks' in str(item.get('command', ''))
+                    or 'memory-hub-hook' in str(item.get('command', ''))
+                )
                 for item in nested
             )
         return False

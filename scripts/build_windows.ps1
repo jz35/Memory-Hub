@@ -57,6 +57,14 @@ try {
     }
     $Result = Get-Content -LiteralPath $Report -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $Result.passed) { throw "Packaged service self-test failed. See $Report" }
+    $HookExe = Join-Path $Package 'memory-hub-hook.exe'
+    $HookSmokeDir = Join-Path $RepoRoot 'work/hook-smoke'
+    $HookStatus = & $HookExe --status --data-dir $HookSmokeDir
+    if ($LASTEXITCODE -ne 0 -or ($HookStatus -notmatch '"offline"')) {
+        throw "Packaged hook helper self-test failed: $HookStatus"
+    }
+    '{}' | & $HookExe --data-dir $HookSmokeDir --tool codex
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged hook helper stdin smoke test failed.' }
     Copy-Item -LiteralPath (Join-Path $RepoRoot 'scripts/install_windows.ps1') -Destination (Join-Path $RepoRoot 'dist/install_windows.ps1')
     Copy-Item -LiteralPath (Join-Path $RepoRoot 'packaging/windows/Install.cmd') -Destination (Join-Path $RepoRoot 'dist/Install.cmd')
     Copy-Item -LiteralPath (Join-Path $RepoRoot 'docs/guide/windows-desktop.md') -Destination (Join-Path $RepoRoot 'dist/README.md')

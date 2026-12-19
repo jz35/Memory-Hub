@@ -44,7 +44,12 @@ cat > "$stage/usr/bin/memory-hub" <<'EOF'
 export PYTHONPATH=/opt/memory-hub
 exec /usr/bin/python3 -P -m memory_hub "$@"
 EOF
-chmod 755 "$stage/usr/bin/memory-hub-desktop" "$stage/usr/bin/memory-hub"
+cat > "$stage/usr/bin/memory-hub-hook" <<'EOF'
+#!/bin/sh
+export PYTHONPATH=/opt/memory-hub
+exec /usr/bin/python3 -P -m memory_hub.integrations.hooks "$@"
+EOF
+chmod 755 "$stage/usr/bin/memory-hub-desktop" "$stage/usr/bin/memory-hub" "$stage/usr/bin/memory-hub-hook"
 
 PYTHONPATH="$app" "$build/venv/bin/python" -P - "$stage" <<'PY'
 import sys

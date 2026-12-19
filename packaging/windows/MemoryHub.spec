@@ -35,4 +35,21 @@ exe = EXE(
     strip=False, upx=False, console=False,
     icon=str(root / 'packaging/windows/memory-hub.ico'),
 )
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name='MemoryHub')
+hook_a = Analysis(
+    [str(root / 'packaging/hook_entry.py')],
+    pathex=[str(root / 'src')], binaries=[], datas=[], hiddenimports=[],
+    excludes=[
+        'webview', 'pystray', 'PIL', 'uvicorn', 'starlette', 'mcp', 'jieba',
+        'httpx', 'watchfiles', 'pytest', 'ruff', 'tkinter',
+    ], noarchive=False,
+)
+hook_pyz = PYZ(hook_a.pure)
+hook_exe = EXE(
+    hook_pyz, hook_a.scripts, [], exclude_binaries=True, name='memory-hub-hook', debug=False,
+    strip=False, upx=False, console=True,
+    icon=str(root / 'packaging/windows/memory-hub.ico'),
+)
+coll = COLLECT(
+    exe, a.binaries, a.datas, hook_exe, hook_a.binaries, hook_a.datas,
+    strip=False, upx=False, name='MemoryHub',
+)
