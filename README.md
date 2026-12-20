@@ -14,6 +14,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356b9a)](pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-local%20server-6554c0)](docs/README.md)
 [![CI](https://github.com/jz35/Memory-Hub/actions/workflows/ci.yml/badge.svg)](https://github.com/jz35/Memory-Hub/actions/workflows/ci.yml)
+[![M8ven Score](https://m8ven.ai/badge/mcp/jz35-memory-hub-8q6j7y?v=f67543b4569c1e55126f7d6dbe38619c)](https://m8ven.ai/mcp/jz35-memory-hub-8q6j7y?s=readme)
 
 [Local demo](#demo) · [Docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
