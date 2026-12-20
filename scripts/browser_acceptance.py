@@ -969,7 +969,17 @@ def run():
         expect(page.locator('.message-text img')).to_have_count(0)
         reader = page.locator('.reading .message-list')
         reader.evaluate('el => el.scrollTop = 320')
-        page.wait_for_function("Object.keys(localStorage).some(k => k.startsWith('reader-position:') && localStorage[k] === '320')")
+        # wait_for_function evaluates a string inside the page and trips strict CSP.
+        # Keep the production policy in force and poll with the browser's storage snapshot.
+        deadline = time.monotonic() + 5
+        while not any(
+            item['name'].startswith('reader-position:') and item['value'] == '320'
+            for origin in page.context.storage_state()['origins'] if origin['origin'] == URL
+            for item in origin['localStorage']
+        ):
+            if time.monotonic() >= deadline:
+                raise AssertionError('Reader scroll position was not persisted at 320px')
+            page.wait_for_timeout(50)
         page.locator('.session-card').nth(1).click()
         expect(reader).to_have_js_property('scrollTop', 0)
         page.locator('.session-card').first.click()
