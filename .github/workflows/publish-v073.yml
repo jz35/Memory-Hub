@@ -45,12 +45,14 @@ jobs:
             echo "Verified $file sha256=$actual"
           done
           for zip_file in packages/MemoryHub-Windows-x64.zip packages/MemoryHub-macOS-arm64.zip packages/MemoryHub-macOS-x86_64.zip; do
-            unzip -l "$zip_file" | grep -qi 'memory-hub-hook' || {
+            listing=$(unzip -l "$zip_file")
+            grep -qi 'memory-hub-hook' <<< "$listing" || {
               echo "Missing memory-hub-hook in $zip_file"
               exit 1
             }
           done
-          dpkg-deb -c packages/MemoryHub-v0.7.3-Linux-amd64.deb | grep -qi 'memory-hub-hook' || {
+          listing=$(dpkg-deb -c packages/MemoryHub-v0.7.3-Linux-amd64.deb)
+          grep -qi 'memory-hub-hook' <<< "$listing" || {
             echo "Missing memory-hub-hook in Linux .deb"
             exit 1
           }
