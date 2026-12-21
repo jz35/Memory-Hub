@@ -9,6 +9,7 @@
 | Goal / 目标 | Guide / 指南 |
 | --- | --- |
 | Install or upgrade / 安装与更新 | [Windows](guide/windows-desktop.md) · [macOS](guide/macos-desktop.md) |
+| Automatic agent hooks / 自动记忆 Hook | [Agent hooks & task checkpoints / Hook 与检查点](guide/agent-hooks.md) |
 | Use a browser / 浏览器运行 | [Run from source](../README.md#demo) |
 | Pair two devices / 两台设备同步 | [Client settings / 客户端设置](guide/sync-ui.md) |
 | Host sync / 部署同步服务 | [HTTPS, backup and recovery / 部署与恢复](guide/sync-deployment.md) |
@@ -21,7 +22,7 @@ The desktop and protocol references below are primarily in Chinese. For local us
 
 1. [Ingestion](../src/memory_hub/ingestion) reads enabled sources and tracks offsets. The [store](../src/memory_hub/storage) keeps messages, source references and a full-text index.
 2. [Retrieval](../src/memory_hub/retrieval) supports project search. The [API](../src/memory_hub/api) exposes the local interface and MCP tools. [Desktop](../src/memory_hub/desktop) wraps the [web UI](../frontend/src).
-3. [Integrations](../src/memory_hub/integrations) coordinate handoffs and supported runners. A project policy defines the allowed scope. Enabling conversation collection alone does not authorize edits.
+3. [Integrations](../src/memory_hub/integrations) coordinate handoffs, deterministic `memory-hub-hook` lifecycle hooks (with dual-layer task checkpoints), and supported runners. A project policy defines the allowed scope. Enabling conversation collection or hooks alone does not authorize edits.
 4. Optional sync connects a [client](../src/memory_hub/sync) and a [server](../src/memory_hub/sync_server). Review the data boundary before pairing.
 
 采集器按来源记录读取进度，SQLite 保存消息、来源线索与全文索引。桌面界面和 MCP 共用本地服务。任务执行需要独立授权，跨设备同步按项目开启。

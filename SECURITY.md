@@ -14,6 +14,7 @@ In private, include the version or commit, OS, affected component, impact and mi
 
 - **Local storage.** Treat the entire data directory, backups and exported files as private. Keep the local service on loopback and restrict file access to your account.
 - **MCP.** Retrieved text may enter an external model's context. Review client configuration and grant access only to intended projects. Treat retrieved messages and tool output as untrusted input.
+- **Hooks.** `/admin/hooks/*` requires loopback access with the local `admin.token` and rejects browser `Origin` headers. Project hook configs are previewed and reversible, injected context is framed as untrusted historical data and sanitized before storage, and hooks never authorize edits or external execution.
 - **Sync.** HTTPS protects transport. The configured server can read synchronized records. Protect snapshots and revoke lost devices.
 - **Execution.** A local CLI can contact a remote provider. Check the workspace, file scope, approved operations and destination before starting a task. Review the resulting diff before applying changes.
 

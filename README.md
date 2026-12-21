@@ -43,19 +43,20 @@ Each project can use multiple agents. Choose which capabilities to enable for ea
 | Collect existing chats | Choose a built-in conversation source. Current integrations include Codex, Claude Code and Cursor. |
 | Add another agent | Open the project's `··· → Tools → Add agent`. Configure a JSONL log folder and field mapping. Preview the messages and check visibility and project assignment before enabling collection. Convert other formats to JSONL first. |
 | Let an agent search project history | Connect an MCP client to the local Memory Hub server. It can search authorized records even if it doesn't produce logs that Memory Hub can collect. |
+| Keep context across sessions automatically | Preview and apply project-scoped [lifecycle hooks](docs/guide/agent-hooks.md) for Codex, Claude Code and Cursor with dual-layer task checkpoints and offline spooling. |
 | Delegate work | Configure an executor and project permissions separately. Task execution and review are experimental. |
 
-## Download v0.7.2
+## Download v0.7.3
 
-[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-v0.7.2-Linux-amd64.deb)
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-v0.7.3-Linux-amd64.deb)
 
-Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.2) before installing. The Linux package was tested on Ubuntu 24.04.
+Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3) before installing. All desktop packages bundle `memory-hub-hook` for automatic hooks. The Linux package was tested on Ubuntu 24.04.
 
 ## Start with your own project
 
 1. **Install the desktop app** for your platform. See [Windows](docs/guide/windows-desktop.md) or [macOS](docs/guide/macos-desktop.md). For browser mode, use the source setup below.
 2. **Add a folder.** Enable the conversation sources you want. Check that a known message appears under the correct project.
-3. **Connect an agent.** Preview the MCP configuration in project settings before applying it. Reload the client, then ask in a new chat:
+3. **Connect an agent.** Preview the MCP configuration in project settings before applying it. Optionally enable [automatic memory hooks](docs/guide/agent-hooks.md) from `··· → Tools` so new chats recover active task context automatically. Reload the client, then ask in a new chat:
 
 > Use Memory Hub to find the latest decision for this project. Cite the original messages. Separate completed changes from tests that still need to run.
 

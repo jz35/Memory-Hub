@@ -42,19 +42,20 @@ Codex 把验证码有效期改为 5 分钟，留下了一个问题：第 300 秒
 | 收集已有对话 | 选择内置会话来源。目前包括 Codex、Claude Code 和 Cursor。 |
 | 接入其他 Agent | 在项目的 `··· → 工具接入 → 添加 Agent` 中配置 JSONL 日志目录和字段映射。预览消息，确认可见内容和项目归属后启用。其他日志格式需要先转换。 |
 | 让 Agent 查阅项目历史 | 为支持 MCP 的客户端配置 Memory Hub 本地服务。客户端无需提供可采集的日志就能检索已授权的记录。 |
+| 自动延续跨会话上下文 | 在项目中预览并启用 Codex、Claude Code 和 Cursor 的[生命周期 Hook](docs/guide/agent-hooks.md)，配合双层任务检查点与离线队列自动恢复进度。 |
 | 把任务交给另一个 Agent | 单独配置执行器和项目权限。任务执行与审查仍处于实验阶段。 |
 
-## 下载 v0.7.2
+## 下载 v0.7.3
 
-[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.2/MemoryHub-v0.7.2-Linux-amd64.deb)
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-v0.7.3-Linux-amd64.deb)
 
-安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.2)。Linux 包在 Ubuntu 24.04 上验证。
+安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3)。所有桌面安装包均已内置 `memory-hub-hook` 辅助程序。Linux 包在 Ubuntu 24.04 上验证。
 
 ## 接入自己的项目
 
 1. 安装适合当前系统的版本。参阅 [Windows](docs/guide/windows-desktop.md) 或 [macOS](docs/guide/macos-desktop.md) 安装指南。浏览器模式可按下方源码步骤启动。
 2. 添加项目目录，选择要采集的会话来源。打开一条熟悉的消息，确认它归入了正确的项目。
-3. 在项目设置中预览并应用 MCP 配置。重新加载客户端，在新对话里提问：
+3. 在项目设置中预览并应用 MCP 配置，也可在 `··· → 工具接入` 中按需启用[自动记忆 Hook](docs/guide/agent-hooks.md) 自动带入活跃任务上下文。重新加载客户端，在新对话里提问：
 
 > 用 Memory Hub 找出这个项目最近一次决策，引用原始消息，并把已完成的修改和仍需运行的测试分开列出。
 
