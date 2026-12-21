@@ -1,14 +1,22 @@
 """Read historical context and manage local handoffs through authenticated MCP."""
 
+from typing import Annotated
 from uuid import uuid4
 
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from ..common import utcnow
 from ..integrations.agent_runner import delegation_projects
 from ..storage.agent_runs import ACTIVE
 from .read import read_store
 from .collaboration_mcp import register_collaboration_tools
+
+
+ProjectId = Annotated[str, Field(description="Enabled project ID from resolve_project or list_projects.")]
+PageSize = Annotated[int, Field(ge=1, le=100)]
+TextBudget = Annotated[int, Field(ge=256, le=12000, description="Maximum body characters excluding metadata.")]
+PageCursor = Annotated[str | None, Field(description="Opaque cursor from the previous page of the same request.")]
 
 
 def register_tools(mcp, slot, readonly):
@@ -53,16 +61,16 @@ def register_tools(mcp, slot, readonly):
 
     @mcp.tool(annotations=readonly)
     def search_context(
-        project_id: str,
-        query: str,
+        project_id: ProjectId,
+        query: Annotated[str, Field(max_length=2000, description="Words or code to find in archived messages.")],
         topic_id: str | None = None,
         tools: list[str] | None = None,
         since: str | None = None,
         until: str | None = None,
         roles: list[str] | None = None,
-        limit: int = 10,
-        cursor: str | None = None,
-        max_chars: int = 12000,
+        limit: PageSize = 10,
+        cursor: PageCursor = None,
+        max_chars: TextBudget = 12000,
     ) -> dict:
         """Search Chinese/English/code in one project. Returns match-centered excerpts with stored-text offsets.
 
@@ -72,8 +80,6 @@ def register_tools(mcp, slot, readonly):
         characters. The search cursor keeps that match mode and the first page's snapshot. omitted_before/after
         describe skipped original text. Use read_conversation for full originals, including omitted text.
         """
-        if len(query) > 2000:
-            raise ValueError("query too long; maximum 2000 characters")
         return mcp_read(
             "search_context",
             project_id,
@@ -90,12 +96,12 @@ def register_tools(mcp, slot, readonly):
 
     @mcp.tool(annotations=readonly)
     def read_conversation(
-        project_id: str,
-        session_id: str,
+        project_id: ProjectId,
+        session_id: Annotated[str, Field(description="Session ID from a search hit in this project.")],
         around_message_id: str | None = None,
-        cursor: str | None = None,
-        limit: int = 30,
-        max_chars: int = 12000,
+        cursor: PageCursor = None,
+        limit: PageSize = 30,
+        max_chars: TextBudget = 12000,
     ) -> dict:
         """Read paged original conversation in a project; continue cursor even for a single long message."""
         return mcp_read("read_conversation", project_id, session_id, cursor, limit, max_chars, around_message_id)

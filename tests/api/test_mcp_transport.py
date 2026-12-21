@@ -78,6 +78,20 @@ async def test_official_client_reads_history_and_respects_handoff_settings_over_
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
                 listed = await session.list_tools()
+                schemas = {tool.name: tool.inputSchema["properties"] for tool in listed.tools}
+                for name in ("search_context", "read_conversation"):
+                    fields = schemas[name]
+                    assert fields["limit"]["minimum"] == 1
+                    assert fields["limit"]["maximum"] == 100
+                    assert fields["max_chars"]["minimum"] == 256
+                    assert fields["max_chars"]["maximum"] == 12000
+                    assert fields["cursor"]["description"]
+                assert schemas["search_context"]["query"]["maxLength"] == 2000
+                for invalid in ({"query": "x" * 2001}, {"limit": 101}, {"max_chars": 255}):
+                    result = await session.call_tool(
+                        "search_context", {"project_id": pid, "query": "test", **invalid}
+                    )
+                    assert result.isError
                 expected = {
                     "resolve_project",
                     "list_projects",
