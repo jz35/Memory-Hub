@@ -1,89 +1,704 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Memory Hub · One project. Many agents.</title>
-<meta name="description" content="Search project history across coding agents. Try Memory Hub in your browser with synthetic data.">
+<meta name="description" content="Local-first project memory across coding agents, with automatic lifecycle hooks, dual-layer task checkpoints, independent source controls, and an interactive browser demo.">
+<meta property="og:title" content="Memory Hub · One project. Many agents.">
+<meta property="og:description" content="Search history, hand off tasks, and keep session context alive across Codex, Claude Code, and Cursor on your machine.">
 <meta property="og:image" content="https://jz35.github.io/Memory-Hub/social-preview-070.png">
 <style>
-*{box-sizing:border-box}body{margin:auto;width:min(1100px,92%);font:16px/1.6 system-ui;color:#202124;background:#fafafa}nav,footer{display:flex;align-items:center;gap:24px;padding:23px 0}b{margin-right:auto}a,button{color:inherit;font:inherit;text-decoration:none;cursor:pointer;border:0;background:none}a:hover,button:hover{text-decoration:underline}main{text-align:center;margin-top:7vh}small{letter-spacing:.12em;color:#737780}h1{font-size:clamp(36px,6vw,76px);letter-spacing:-.05em;line-height:1.1;margin:18px auto}p{max-width:610px;margin:24px auto;color:#65676d}main>a{display:inline-block;background:#202124;color:white;padding:12px 24px;border-radius:12px;font-weight:600}iframe{height:clamp(560px,78vh,780px);display:block;width:100%;margin:32px auto 0;border-radius:15px;box-shadow:0 18px 55px #0001;border:1px solid #8883}footer{font-size:14px;justify-content:center}@media(prefers-color-scheme:dark){body{background:#171717;color:#eee}p,small{color:#bbb}main>a{background:white;color:#181818}}
-#downloads{margin:48px auto 20px;text-align:left;border-block:1px solid #8884;padding:24px 0}#downloads h2{margin:0}#downloads a,nav a[href^="#"]{text-decoration:underline;text-underline-offset:4px}#downloads select{font:inherit;color:inherit;background:transparent;padding:6px;border-radius:8px;max-width:100%}option{background:Canvas;color:CanvasText}.platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(212px,1fr));gap:12px;margin:20px 0}.platforms div{padding:16px;border:1px solid #8884;border-radius:12px;overflow-wrap:anywhere}.platforms span,.platforms a{display:block;margin-top:8px;font-size:14px}.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}@media(max-width:540px){nav{gap:12px;font-size:14px;flex-wrap:wrap}}
+:root{
+  --bg:#fafafa;
+  --surface:#ffffff;
+  --surface-muted:#f3f4f6;
+  --ink:#1b1d21;
+  --muted:#5e626c;
+  --subtle:#747882;
+  --border:rgba(27,29,33,.12);
+  --border-strong:rgba(27,29,33,.22);
+  --accent:#1b1d21;
+  --accent-ink:#ffffff;
+  --accent-hover:#31353d;
+  --chip-bg:rgba(19,121,91,.09);
+  --chip-ink:#0f634b;
+  --shadow:0 18px 55px rgba(0,0,0,.07);
+  --focus:#2563eb;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#141517;
+    --surface:#1c1e22;
+    --surface-muted:#23262b;
+    --ink:#f1f2f4;
+    --muted:#b4b8c2;
+    --subtle:#9196a3;
+    --border:rgba(255,255,255,.12);
+    --border-strong:rgba(255,255,255,.24);
+    --accent:#f1f2f4;
+    --accent-ink:#141517;
+    --accent-hover:#d8dbe2;
+    --chip-bg:rgba(52,211,153,.14);
+    --chip-ink:#6ee7b7;
+    --shadow:0 20px 60px rgba(0,0,0,.45);
+    --focus:#60a5fa;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0 auto;
+  padding:0 20px 36px;
+  max-width:1120px;
+  font:16px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink);
+  background:var(--bg);
+}
+a,button,select{color:inherit;font:inherit}
+a{text-decoration:none}
+button{cursor:pointer;border:0;background:none;padding:0}
+a:hover,button:hover{text-decoration:underline;text-underline-offset:4px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:6px}
+
+nav{
+  display:flex;
+  align-items:center;
+  gap:20px;
+  padding:20px 0;
+  border-bottom:1px solid var(--border);
+  font-size:14px;
+}
+.brand{
+  margin-right:auto;
+  font-weight:700;
+  font-size:16px;
+  letter-spacing:-.02em;
+  white-space:nowrap;
+}
+.nav-links{
+  display:flex;
+  align-items:center;
+  gap:18px;
+  flex-wrap:wrap;
+  color:var(--muted);
+}
+.nav-links a:hover,.nav-links button:hover{color:var(--ink)}
+.lang-btn{
+  padding:4px 10px;
+  border:1px solid var(--border-strong);
+  border-radius:8px;
+  font-size:13px;
+  color:var(--ink);
+  background:var(--surface);
+  text-decoration:none!important;
+}
+.lang-btn:hover{background:var(--surface-muted)}
+
+.hero{
+  text-align:center;
+  padding:56px 0 36px;
+}
+.badge{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:5px 12px;
+  border-radius:999px;
+  background:var(--chip-bg);
+  color:var(--chip-ink);
+  font-size:12px;
+  font-weight:600;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+}
+h1{
+  font-size:clamp(36px,6vw,70px);
+  letter-spacing:-.045em;
+  line-height:1.06;
+  margin:20px auto 18px;
+  max-width:860px;
+}
+.hero-lead{
+  max-width:660px;
+  margin:0 auto 28px;
+  color:var(--muted);
+  font-size:clamp(16px,2vw,18px);
+}
+.cta-row{
+  display:flex;
+  justify-content:center;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:12px 22px;
+  border-radius:12px;
+  font-weight:600;
+  font-size:15px;
+  text-decoration:none!important;
+  transition:background .15s ease,border-color .15s ease;
+}
+.btn-primary{background:var(--accent);color:var(--accent-ink)}
+.btn-primary:hover{background:var(--accent-hover)}
+.btn-secondary{
+  background:var(--surface);
+  border:1px solid var(--border-strong);
+  color:var(--ink);
+}
+.btn-secondary:hover{background:var(--surface-muted)}
+
+section{
+  margin-top:52px;
+  scroll-margin-top:24px;
+}
+.section-head{
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-bottom:18px;
+}
+.section-head h2{
+  margin:0;
+  font-size:24px;
+  letter-spacing:-.025em;
+}
+.section-head p,.section-note{
+  margin:0;
+  color:var(--muted);
+  font-size:14px;
+}
+.highlights{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:16px;
+}
+.card{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:16px;
+  padding:22px;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.card-tag{
+  align-self:flex-start;
+  font-size:11px;
+  font-weight:600;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:var(--subtle);
+  background:var(--surface-muted);
+  padding:3px 9px;
+  border-radius:999px;
+}
+.card h3{
+  margin:0;
+  font-size:17px;
+  letter-spacing:-.015em;
+}
+.card p{
+  margin:0;
+  font-size:14px;
+  color:var(--muted);
+  line-height:1.55;
+}
+.card a.inline-link{
+  margin-top:auto;
+  padding-top:4px;
+  font-size:13px;
+  font-weight:600;
+  text-decoration:underline;
+  text-underline-offset:4px;
+}
+
+.demo-hint{
+  margin:0 0 14px;
+  padding:12px 16px;
+  border-radius:12px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  font-size:14px;
+  color:var(--muted);
+}
+.demo-hint strong{color:var(--ink)}
+iframe{
+  height:clamp(540px,76vh,760px);
+  display:block;
+  width:100%;
+  border-radius:16px;
+  box-shadow:var(--shadow);
+  border:1px solid var(--border);
+  background:var(--surface);
+}
+
+#downloads{
+  border-top:1px solid var(--border);
+  padding-top:32px;
+}
+.release-bar{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-bottom:8px;
+}
+#downloads select{
+  background:var(--surface);
+  border:1px solid var(--border-strong);
+  padding:6px 10px;
+  border-radius:8px;
+  max-width:100%;
+  font-size:14px;
+}
+option{background:Canvas;color:CanvasText}
+#state{
+  font-size:13px;
+  color:var(--subtle);
+  min-height:20px;
+}
+.platforms{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:14px;
+  margin:18px 0 20px;
+}
+.platform-card{
+  background:var(--surface);
+  padding:18px;
+  border:1px solid var(--border);
+  border-radius:14px;
+  overflow-wrap:anywhere;
+}
+.platform-card strong{
+  display:block;
+  font-size:15px;
+  margin-bottom:4px;
+}
+.platform-card span,.platform-card a{
+  display:block;
+  margin-top:8px;
+  font-size:14px;
+}
+.platform-card a{
+  text-decoration:underline;
+  text-underline-offset:4px;
+}
+.platform-card .platform-note{
+  font-size:12px;
+  color:var(--subtle);
+  margin-top:6px;
+}
+.links{
+  display:flex;
+  gap:18px;
+  flex-wrap:wrap;
+  font-size:14px;
+  color:var(--muted);
+}
+.links a{
+  text-decoration:underline;
+  text-underline-offset:4px;
+}
+.links a:hover{color:var(--ink)}
+
+footer{
+  margin-top:44px;
+  padding-top:20px;
+  border-top:1px solid var(--border);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:24px;
+  flex-wrap:wrap;
+  font-size:14px;
+  color:var(--subtle);
+}
+
+@media(max-width:860px){
+  .highlights{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+  body{padding:0 16px 28px}
+  nav{flex-wrap:wrap;gap:12px}
+  .hero{padding:40px 0 28px}
+  .nav-links{gap:12px}
+}
 </style>
-<nav><b>Memory Hub</b><a href="#downloads">Downloads</a><button id="lang">中文</button><a href="https://github.com/jz35/Memory-Hub">GitHub ↗</a></nav>
-<main><small>V0.7.2 · MIT</small><h1>One project. Many agents.</h1>
-<p>Did the team settle on five minutes or ten? Follow a decision across multiple coding agents. Explore synthetic chats without installing anything or connecting an account.</p>
-<a href="demo.html">Open full page ↗</a>
-<iframe title="Memory Hub · Interactive demo" src="demo.html"></iframe><section id="downloads">
-<h2>Downloads</h2>
-<select aria-label="Release" hidden></select>
-<div id="state" role="status"></div>
-<div class="platforms"></div>
-<div class="links"><a href="https://github.com/jz35/Memory-Hub/releases">All releases</a>
-<a href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.7.2.zip">v0.7.2 · Source ZIP</a>
-<a href="https://github.com/jz35/Memory-Hub#demo">Run from source</a></div></section></main>
-<footer><a href="LICENSE">MIT</a><a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></footer>
+</head>
+<body>
+<nav>
+  <a class="brand" href="#">Memory Hub</a>
+  <div class="nav-links">
+    <a id="nav-highlights" href="#highlights">What's new</a>
+    <a id="nav-demo" href="#demo">Demo</a>
+    <a id="nav-downloads" href="#downloads">Downloads</a>
+    <a id="nav-docs" href="https://github.com/jz35/Memory-Hub/blob/main/docs/README.md">Docs</a>
+    <button id="lang" class="lang-btn" type="button">中文</button>
+    <a href="https://github.com/jz35/Memory-Hub">GitHub ↗</a>
+  </div>
+</nav>
+
+<main>
+  <header class="hero">
+    <small id="hero-badge" class="badge">V0.7.3 · MIT</small>
+    <h1 id="hero-title">One project. Many agents.</h1>
+    <p id="hero-lead" class="hero-lead">Search history, hand off tasks, and keep session context alive automatically across Codex, Claude Code, and Cursor — stored on your machine. Explore synthetic chats without installing anything or signing in.</p>
+    <div class="cta-row">
+      <a id="cta-demo" class="btn btn-primary" href="demo.html">Open full page demo ↗</a>
+      <a id="cta-download" class="btn btn-secondary" href="#downloads">Download v0.7.3 ↓</a>
+    </div>
+  </header>
+
+  <section id="highlights" aria-labelledby="highlights-title">
+    <div class="section-head">
+      <h2 id="highlights-title">What's new in v0.7.3</h2>
+      <p id="highlights-sub">Faster discovery, deterministic hooks, and cleaner reading across desktop and CLI.</p>
+    </div>
+    <div class="highlights">
+      <article class="card">
+        <span id="c1-tag" class="card-tag">Continuity</span>
+        <h3 id="c1-title">Automatic Agent Hooks &amp; Checkpoints</h3>
+        <p id="c1-body">Lifecycle hooks (SessionStart, UserPromptSubmit, Stop) for Codex, Claude Code, and Cursor pair zero-extra-LLM automatic checkpoints with optional semantic MCP checkpoints, direct loopback transport, and offline spool/cache resilience. Desktop installers bundle memory-hub-hook.</p>
+        <a id="c1-link" class="inline-link" href="https://github.com/jz35/Memory-Hub/blob/main/docs/guide/agent-hooks.md">Agent Hooks guide ↗</a>
+      </article>
+      <article class="card">
+        <span id="c2-tag" class="card-tag">Ingestion</span>
+        <h3 id="c2-title">Independent Source Controls &amp; Discovery</h3>
+        <p id="c2-body">Manage each data source independently with task-center import progress and pause/resume controls. Diagnostics are paginated, watch-folder updates no longer stop scans, and Codex discovery prioritizes known projects while reusing validated log headers.</p>
+        <a id="c2-link" class="inline-link" href="https://github.com/jz35/Memory-Hub/blob/main/CHANGELOG.md">View full changelog ↗</a>
+      </article>
+      <article class="card">
+        <span id="c3-tag" class="card-tag">Experience &amp; MCP</span>
+        <h3 id="c3-title">Markdown Reader &amp; Tighter MCP Schemas</h3>
+        <p id="c3-body">Read both user and agent messages in Markdown with a conversation outline and saved reading positions. MCP search and read tools now enforce explicit Pydantic parameter bounds alongside new list_memory_tasks, get_task_context, and save_checkpoint tools.</p>
+        <a id="c3-link" class="inline-link" href="https://github.com/jz35/Memory-Hub/blob/main/docs/README.md">Read docs ↗</a>
+      </article>
+    </div>
+  </section>
+
+  <section id="demo" aria-labelledby="demo-title">
+    <div class="section-head">
+      <h2 id="demo-title">Interactive demo</h2>
+      <p id="demo-sub">Synthetic data in your browser. No login or local install required.</p>
+    </div>
+    <p id="demo-hint" class="demo-hint"><strong>Try it:</strong> Search for <code>verification code</code> to see why the expiry moved from ten minutes to five, then open <strong>Handoffs</strong> to check who picked up the 300-second boundary test.</p>
+    <iframe title="Memory Hub · Interactive demo" src="demo.html"></iframe>
+  </section>
+
+  <section id="downloads" aria-labelledby="downloads-title">
+    <div class="release-bar">
+      <h2 id="downloads-title">Downloads</h2>
+      <select id="release-select" aria-label="Release" hidden></select>
+    </div>
+    <p id="downloads-sub" class="section-note">Quit Memory Hub before upgrading and verify the matching SHA-256 checksum. Desktop packages include memory-hub-hook.</p>
+    <div id="state" role="status" aria-live="polite"></div>
+    <div class="platforms"></div>
+    <div class="links">
+      <a id="link-notes" href="https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3">v0.7.3 · Release notes</a>
+      <a id="link-hooks" href="https://github.com/jz35/Memory-Hub/blob/main/docs/guide/agent-hooks.md">Agent Hooks guide</a>
+      <a id="link-all" href="https://github.com/jz35/Memory-Hub/releases">All releases</a>
+      <a id="link-source" href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.7.3.zip">v0.7.3 · Source ZIP</a>
+      <a id="link-run" href="https://github.com/jz35/Memory-Hub#demo">Run from source</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <a href="LICENSE">MIT</a>
+  <a id="footer-notices" href="THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+  <a id="footer-security" href="https://github.com/jz35/Memory-Hub/blob/main/SECURITY.md">Security</a>
+</footer>
+
 <script>
-const button=document.querySelector('button'),els=[button,document.querySelector('h1'),document.querySelector('p'),document.querySelector('main a')],en=els.map(e=>e.textContent),zh=['English','一个项目，多个 Agent。','验证码有效期最终定了五分钟，还是十分钟？在多个编程 Agent 的对话里追溯这次决定。演示使用合成数据，无需安装或登录。','全页体验 ↗'];
-function render(c){document.documentElement.lang=c?'zh-CN':'en';els.forEach((e,i)=>e.textContent=(c?zh:en)[i]);downloads()}
-const root='https://github.com/jz35/Memory-Hub',pick=document.querySelector('select'),grid=document.querySelector('.platforms');
-const bundled=['v0.7.2','v0.7.1','v0.7.0'].map(tag_name=>({
- tag_name,prerelease:false,
- assets:['MemoryHub-Windows-x64.zip','MemoryHub-macOS-arm64.zip','MemoryHub-macOS-x86_64.zip','MemoryHub-'+tag_name+'-Linux-amd64.deb']
- .flatMap(n=>[n,n+'.sha256']).map(name=>({name,state:'uploaded',browser_download_url:root+'/releases/download/'+tag_name+'/'+name}))
+const root = 'https://github.com/jz35/Memory-Hub';
+const pick = document.getElementById('release-select');
+const grid = document.querySelector('.platforms');
+const langBtn = document.getElementById('lang');
+const bundled = ['v0.7.3', 'v0.7.2', 'v0.7.1', 'v0.7.0'].map(tag_name => ({
+  tag_name,
+  prerelease: false,
+  assets: [
+    'MemoryHub-Windows-x64.zip',
+    'MemoryHub-macOS-arm64.zip',
+    'MemoryHub-macOS-x86_64.zip',
+    'MemoryHub-' + tag_name + '-Linux-amd64.deb'
+  ].flatMap(n => [n, n + '.sha256']).map(name => ({
+    name,
+    state: 'uploaded',
+    browser_download_url: root + '/releases/download/' + tag_name + '/' + name
+  }))
 }));
-let releases=bundled,phase='loading',selectedTag=null;
-const platforms=[['Windows · x64',/windows.*(?:x64|amd64).*\.(zip|msi|exe)$/i,'windows'],['macOS · Apple Silicon',/macos.*(?:arm64|aarch64).*\.(zip|dmg|pkg)$/i,'macos'],['macOS · Intel',/macos.*(?:x86_64|x64).*\.(zip|dmg|pkg)$/i,'macos'],['Linux · amd64',/linux.*(?:amd64|x64).*\.deb$/i]];
-function assetsFor(r){
- return (r?.assets||[]).filter(a=>a.state==='uploaded'&&a.browser_download_url.startsWith(root+'/releases/download/'+encodeURIComponent(r.tag_name)+'/'));
+
+let releases = bundled;
+let phase = 'loading';
+let selectedTag = null;
+
+const platforms = [
+  ['Windows · x64', /windows.*(?:x64|amd64).*\.(zip|msi|exe)$/i, 'windows', ['完整解压后运行 Install.cmd', 'Extract ZIP and run Install.cmd']],
+  ['macOS · Apple Silicon', /macos.*(?:arm64|aarch64).*\.(zip|dmg|pkg)$/i, 'macos', ['临时签名，未经 Apple 公证', 'Ad hoc signed, not notarized']],
+  ['macOS · Intel', /macos.*(?:x86_64|x64).*\.(zip|dmg|pkg)$/i, 'macos', ['临时签名，未经 Apple 公证', 'Ad hoc signed, not notarized']],
+  ['Linux · amd64', /linux.*(?:amd64|x64).*\.deb$/i, null, ['已在 Ubuntu 24.04 验证 (.deb)', 'Tested on Ubuntu 24.04 (.deb)']]
+];
+
+const copy = {
+  en: {
+    langBtn: '中文',
+    navHighlights: "What's new",
+    navDemo: 'Demo',
+    navDownloads: 'Downloads',
+    navDocs: 'Docs',
+    heroTitle: 'One project. Many agents.',
+    heroLead: 'Search history, hand off tasks, and keep session context alive automatically across Codex, Claude Code, and Cursor — stored on your machine. Explore synthetic chats without installing anything or signing in.',
+    ctaDemo: 'Open full page demo ↗',
+    highlightsTitle: "What's new in v0.7.3",
+    highlightsSub: 'Faster discovery, deterministic hooks, and cleaner reading across desktop and CLI.',
+    c1Tag: 'Continuity',
+    c1Title: 'Automatic Agent Hooks & Checkpoints',
+    c1Body: 'Lifecycle hooks (SessionStart, UserPromptSubmit, Stop) for Codex, Claude Code, and Cursor pair zero-extra-LLM automatic checkpoints with optional semantic MCP checkpoints, direct loopback transport, and offline spool/cache resilience. Desktop installers bundle memory-hub-hook.',
+    c1Link: 'Agent Hooks guide ↗',
+    c2Tag: 'Ingestion',
+    c2Title: 'Independent Source Controls & Discovery',
+    c2Body: 'Manage each data source independently with task-center import progress and pause/resume controls. Diagnostics are paginated, watch-folder updates no longer stop scans, and Codex discovery prioritizes known projects while reusing validated log headers.',
+    c2Link: 'View full changelog ↗',
+    c3Tag: 'Experience & MCP',
+    c3Title: 'Markdown Reader & Tighter MCP Schemas',
+    c3Body: 'Read both user and agent messages in Markdown with a conversation outline and saved reading positions. MCP search and read tools now enforce explicit Pydantic parameter bounds alongside new list_memory_tasks, get_task_context, and save_checkpoint tools.',
+    c3Link: 'Read docs ↗',
+    demoTitle: 'Interactive demo',
+    demoSub: 'Synthetic data in your browser. No login or local install required.',
+    demoHint: '<strong>Try it:</strong> Search for <code>verification code</code> to see why the expiry moved from ten minutes to five, then open <strong>Handoffs</strong> to check who picked up the 300-second boundary test.',
+    downloadsTitle: 'Downloads',
+    downloadsSub: 'Quit Memory Hub before upgrading and verify the matching SHA-256 checksum. Desktop packages include memory-hub-hook.',
+    selectLabel: 'Release',
+    linkHooks: 'Agent Hooks guide',
+    linkAll: 'All releases',
+    linkRun: 'Run from source',
+    footerNotices: 'Third-party notices',
+    footerSecurity: 'Security',
+    installGuide: 'Install guide',
+    sourceGuide: 'Source guide',
+    unavailable: 'Unavailable for this version',
+    preRelease: ' · Pre-release',
+    releaseNotes: ' · Release notes',
+    sourceZip: ' · Source ZIP',
+    downloadCta: tag => 'Download ' + tag + ' ↓',
+    checking: 'Checking for newer releases…',
+    error: 'Unable to check for newer releases; showing known versions.',
+    noStable: 'No complete stable release found; check All releases.'
+  },
+  zh: {
+    langBtn: 'English',
+    navHighlights: '新版亮点',
+    navDemo: '在线演示',
+    navDownloads: '下载安装包',
+    navDocs: '文档',
+    heroTitle: '一个项目，多个 Agent。',
+    heroLead: '在本机搜索项目历史、交接任务，并通过自动 Hook 在 Codex、Claude Code 和 Cursor 间延续会话上下文。无需安装或登录即可体验合成数据演示。',
+    ctaDemo: '全页体验演示 ↗',
+    highlightsTitle: 'v0.7.3 核心优化',
+    highlightsSub: '更快的日志发现、确定性生命周期 Hook 与更舒适的对话阅读体验。',
+    c1Tag: '连续性',
+    c1Title: '自动记忆 Hook 与双层检查点',
+    c1Body: '为 Codex、Claude Code 与 Cursor 提供 SessionStart / UserPromptSubmit / Stop 生命周期 Hook，结合 0 额外模型调用的自动检查点、MCP 语义检查点、直连回环快速传输与离线队列/缓存降级。三端安装包均已内置 memory-hub-hook。',
+    c1Link: '查看 Hook 指南 ↗',
+    c2Tag: '采集与发现',
+    c2Title: '独立数据源采集与发现提速',
+    c2Body: '各数据源支持独立控制、任务中心进度展示与暂停/恢复；诊断信息分页加载，切换监听目录不再中断扫描，Codex 日志发现优先检查已知项目并跨项目复用日志头。',
+    c2Link: '查看完整更新日志 ↗',
+    c3Tag: '阅读与 MCP',
+    c3Title: 'Markdown 阅读器与更严谨的 MCP 接口',
+    c3Body: '用户与 Agent 消息均支持 Markdown 渲染、目录大纲与阅读位置记忆；MCP 搜索与读取工具补充显式 Pydantic 参数范围约束，并新增 list_memory_tasks、get_task_context 与 save_checkpoint。',
+    c3Link: '阅读文档 ↗',
+    demoTitle: '交互式演示',
+    demoSub: '浏览器内合成数据演示，无需登录或本地安装。',
+    demoHint: '<strong>试一试：</strong>搜索 <code>verification code</code>，看看有效期为何从 10 分钟改为 5 分钟；再打开 <strong>Handoffs</strong>，查看谁接手了第 300 秒的边界测试。',
+    downloadsTitle: '下载安装包',
+    downloadsSub: '升级前请退出 Memory Hub 并核对 SHA-256 校验值。三端桌面安装包均已内置 memory-hub-hook。',
+    selectLabel: '选择版本',
+    linkHooks: 'Hook 使用指南',
+    linkAll: '全部版本',
+    linkRun: '从源码运行',
+    footerNotices: '第三方许可',
+    footerSecurity: '安全说明',
+    installGuide: '安装指南',
+    sourceGuide: '源码运行指南',
+    unavailable: '此版本未提供',
+    preRelease: ' · 预发布',
+    releaseNotes: ' · 发布说明',
+    sourceZip: ' · 源码 ZIP',
+    downloadCta: tag => '下载 ' + tag + ' ↓',
+    checking: '正在查询最新版本…',
+    error: '暂时无法查询最新版本，正在显示已知版本。',
+    noStable: '未找到完整稳定版，请查看全部版本。'
+  }
+};
+
+function assetsFor(r) {
+  return (r?.assets || []).filter(a =>
+    a.state === 'uploaded' &&
+    a.browser_download_url.startsWith(root + '/releases/download/' + encodeURIComponent(r.tag_name) + '/')
+  );
 }
-function complete(r){
- const assets=assetsFor(r);
- return platforms.every(([,pattern])=>{
-  const file=assets.find(a=>pattern.test(a.name));
-  return file&&assets.some(a=>a.name===file.name+'.sha256');
- });
+
+function complete(r) {
+  const assets = assetsFor(r);
+  return platforms.every(([, pattern]) => {
+    const file = assets.find(a => pattern.test(a.name));
+    return file && assets.some(a => a.name === file.name + '.sha256');
+  });
 }
-function stableVersion(r){
- const match=/^v?(\d+)\.(\d+)\.(\d+)$/.exec(r.tag_name);
- return !r.prerelease&&match?match.slice(1).map(Number):null;
+
+function stableVersion(r) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(r.tag_name);
+  return !r.prerelease && match ? match.slice(1).map(Number) : null;
 }
-function newestComplete(){
- return releases.filter(r=>stableVersion(r)&&complete(r)).sort((a,b)=>{
-  const x=stableVersion(a),y=stableVersion(b);
-  return y[0]-x[0]||y[1]-x[1]||y[2]-x[2];
- })[0];
+
+function newestComplete() {
+  return releases.filter(r => stableVersion(r) && complete(r)).sort((a, b) => {
+    const x = stableVersion(a);
+    const y = stableVersion(b);
+    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
+  })[0];
 }
-function downloads(){
- const cn=document.documentElement.lang==='zh-CN',tr=(a,b)=>cn?a:b;
- const title=tr('下载安装包','Downloads');
- document.querySelector('h2').textContent=document.querySelector('nav a').textContent=title;
- document.querySelectorAll('.links a').forEach((a,i)=>a.textContent=(cn?['全部版本','v0.7.2 · 源码 ZIP','从源码运行']:['All releases','v0.7.2 · Source ZIP','Run from source'])[i]);
- const recommended=newestComplete();
- const r=releases.find(r=>r.tag_name===selectedTag)||recommended||releases.find(r=>!r.prerelease)||releases[0];
- pick.hidden=!releases.length;
- pick.replaceChildren(...releases.map(r=>new Option(r.tag_name+(r.prerelease?tr(' · 预发布',' · Pre-release'):''),r.tag_name)));
- if(r)pick.value=r.tag_name;
- document.querySelector('main small').textContent=recommended?recommended.tag_name.toUpperCase()+' · MIT':'MIT';
- const source=document.querySelector('.links a:nth-child(2)');
- if(r){
-  source.href=root+'/archive/refs/tags/'+encodeURIComponent(r.tag_name)+'.zip';
-  source.textContent=r.tag_name+tr(' · 源码 ZIP',' · Source ZIP');
- }
- document.querySelector('#state').textContent=phase==='loading'?tr('正在查询最新版本…','Checking for newer releases…'):phase==='error'?tr('暂时无法查询最新版本，正在显示已知版本。','Unable to check for newer releases; showing known versions.'):!recommended?tr('未找到完整稳定版，请查看全部版本。','No complete stable release found; check All releases.'):'';
- grid.replaceChildren();
- for(const [name,pattern,guide] of platforms){
-  const card=document.createElement('div');card.textContent=name;grid.append(card);
-  function link(label,url){const a=document.createElement('a');a.textContent=label;a.href=url;card.append(a)}
-  const assets=assetsFor(r);
-  const file=assets.find(a=>pattern.test(a.name));
-  if(file){link(file.name,file.browser_download_url);const sum=assets.find(a=>a.name===file.name+'.sha256');if(sum)link('SHA-256',sum.browser_download_url)}
-  else if(r){const note=document.createElement('span');note.textContent=tr('此版本未提供','Unavailable for this version');card.append(note)}
-  if(guide)link(tr('安装指南','Install guide'),root+'/blob/main/docs/guide/'+guide+'-desktop.md');
-  else link(tr('源码运行指南','Source guide'),root+'#demo');
- }
+
+function setText(id, value) {
+  document.getElementById(id).textContent = value;
 }
-pick.onchange=()=>{selectedTag=pick.value;downloads()};
-Promise.resolve().then(()=>fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100',{credentials:'omit',signal:AbortSignal.timeout(9000)})).then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{
- const available=rows.filter(r=>!r.draft&&assetsFor(r).some(a=>platforms.some(p=>p[1].test(a.name))));
- releases=available.concat(bundled.filter(r=>!rows.some(a=>a.tag_name===r.tag_name)));
- phase='ready';downloads();
-}).catch(()=>{phase='error';downloads()});
-button.onclick=()=>render(document.documentElement.lang==='en');render(false)
-</script></html>
+
+function downloads() {
+  const cn = document.documentElement.lang === 'zh-CN';
+  const t = cn ? copy.zh : copy.en;
+  const recommended = newestComplete();
+  const r = releases.find(x => x.tag_name === selectedTag) || recommended || releases.find(x => !x.prerelease) || releases[0];
+
+  pick.hidden = !releases.length;
+  pick.setAttribute('aria-label', t.selectLabel);
+  pick.replaceChildren(...releases.map(item => new Option(item.tag_name + (item.prerelease ? t.preRelease : ''), item.tag_name)));
+  if (r) pick.value = r.tag_name;
+
+  setText('hero-badge', (recommended ? recommended.tag_name.toUpperCase() : 'MIT') + (recommended ? ' · MIT' : ''));
+  if (recommended) {
+    setText('cta-download', t.downloadCta(recommended.tag_name));
+  }
+
+  const notes = document.getElementById('link-notes');
+  const source = document.getElementById('link-source');
+  if (r) {
+    notes.href = root + '/releases/tag/' + encodeURIComponent(r.tag_name);
+    notes.textContent = r.tag_name + t.releaseNotes;
+    source.href = root + '/archive/refs/tags/' + encodeURIComponent(r.tag_name) + '.zip';
+    source.textContent = r.tag_name + t.sourceZip;
+  }
+
+  setText('state', phase === 'loading' ? t.checking : phase === 'error' ? t.error : !recommended ? t.noStable : '');
+
+  grid.replaceChildren();
+  for (const [name, pattern, guide, notePair] of platforms) {
+    const card = document.createElement('div');
+    card.className = 'platform-card';
+    const title = document.createElement('strong');
+    title.textContent = name;
+    card.append(title);
+    const note = document.createElement('span');
+    note.className = 'platform-note';
+    note.textContent = cn ? notePair[0] : notePair[1];
+    card.append(note);
+    function addLink(label, url) {
+      const a = document.createElement('a');
+      a.textContent = label;
+      a.href = url;
+      card.append(a);
+    }
+    const assets = assetsFor(r);
+    const file = assets.find(a => pattern.test(a.name));
+    if (file) {
+      addLink(file.name, file.browser_download_url);
+      const sum = assets.find(a => a.name === file.name + '.sha256');
+      if (sum) addLink('SHA-256', sum.browser_download_url);
+    } else if (r) {
+      const missing = document.createElement('span');
+      missing.textContent = t.unavailable;
+      card.append(missing);
+    }
+    if (guide) addLink(t.installGuide, root + '/blob/main/docs/guide/' + guide + '-desktop.md');
+    else addLink(t.sourceGuide, root + '#demo');
+    grid.append(card);
+  }
+}
+
+function render(cn) {
+  document.documentElement.lang = cn ? 'zh-CN' : 'en';
+  const t = cn ? copy.zh : copy.en;
+  document.title = cn ? 'Memory Hub · 一个项目，多个 Agent。' : 'Memory Hub · One project. Many agents.';
+  setText('lang', t.langBtn);
+  setText('nav-highlights', t.navHighlights);
+  setText('nav-demo', t.navDemo);
+  setText('nav-downloads', t.navDownloads);
+  setText('nav-docs', t.navDocs);
+  setText('hero-title', t.heroTitle);
+  setText('hero-lead', t.heroLead);
+  setText('cta-demo', t.ctaDemo);
+  setText('highlights-title', t.highlightsTitle);
+  setText('highlights-sub', t.highlightsSub);
+  setText('c1-tag', t.c1Tag);
+  setText('c1-title', t.c1Title);
+  setText('c1-body', t.c1Body);
+  setText('c1-link', t.c1Link);
+  setText('c2-tag', t.c2Tag);
+  setText('c2-title', t.c2Title);
+  setText('c2-body', t.c2Body);
+  setText('c2-link', t.c2Link);
+  setText('c3-tag', t.c3Tag);
+  setText('c3-title', t.c3Title);
+  setText('c3-body', t.c3Body);
+  setText('c3-link', t.c3Link);
+  setText('demo-title', t.demoTitle);
+  setText('demo-sub', t.demoSub);
+  document.getElementById('demo-hint').innerHTML = t.demoHint;
+  setText('downloads-title', t.downloadsTitle);
+  setText('downloads-sub', t.downloadsSub);
+  setText('link-hooks', t.linkHooks);
+  setText('link-all', t.linkAll);
+  setText('link-run', t.linkRun);
+  setText('footer-notices', t.footerNotices);
+  setText('footer-security', t.footerSecurity);
+  downloads();
+}
+
+pick.onchange = () => {
+  selectedTag = pick.value;
+  downloads();
+};
+
+Promise.resolve()
+  .then(() => fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100', {
+    credentials: 'omit',
+    signal: AbortSignal.timeout(9000)
+  }))
+  .then(r => {
+    if (!r.ok) throw Error();
+    return r.json();
+  })
+  .then(rows => {
+    const available = rows.filter(r => !r.draft && assetsFor(r).some(a => platforms.some(p => p[1].test(a.name))));
+    releases = available.concat(bundled.filter(r => !rows.some(a => a.tag_name === r.tag_name)));
+    phase = 'ready';
+    downloads();
+  })
+  .catch(() => {
+    phase = 'error';
+    downloads();
+  });
+
+langBtn.onclick = () => render(document.documentElement.lang === 'en');
+render(false);
+</script>
+</body>
+</html>
