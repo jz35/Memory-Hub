@@ -61,6 +61,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          repo=jz35/Memory-Hub
           cat <<'EOF' > release-notes.md
           ## Highlights · 核心优化
 
