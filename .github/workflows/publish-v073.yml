@@ -1,0 +1,87 @@
+name: Publish verified v0.7.3 packages
+on:
+  push:
+    branches: ['release/v0.7.3']
+    paths: ['.github/workflows/publish-v073.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify CI and desktop build runs, check SHA-256 and hook binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=jz35/Memory-Hub
+          sha=e5df0a086b2098130a610270d3eccf538e0345b7
+          mkdir -p packages
+          for id in 50747985743 50748982277 50748982210 50748982144; do
+            run=$(gh api "repos/$repo/actions/runs/$id")
+            jq -e --arg rev "$sha" '.head_sha==$rev and .status=="completed" and .conclusion=="success"' <<< "$run" >/dev/null || {
+              echo "Run $id did not succeed for $sha"
+              exit 1
+            }
+          done
+          gh run download 50748982277 -R "$repo" -n MemoryHub-Windows-x64 -D windows
+          gh run download 50748982210 -R "$repo" -n MemoryHub-macOS-arm64 -D arm
+          gh run download 50748982210 -R "$repo" -n MemoryHub-macOS-x86_64 -D intel
+          gh run download 50748982144 -R "$repo" -n linux-amd64 -D linux
+          for file in MemoryHub-Windows-x64.zip MemoryHub-macOS-arm64.zip MemoryHub-macOS-x86_64.zip MemoryHub-v0.7.3-Linux-amd64.deb; do
+            src=$(find windows arm intel linux -type f -name "$file")
+            test -s "$src"
+            expected=$(awk 'NR==1{print tolower($1)}' "$src.sha256")
+            actual=$(sha256sum "$src" | awk '{print tolower($1)}')
+            test "$expected" = "$actual" || {
+              echo "SHA-256 mismatch for $file: expected $expected, got $actual"
+              exit 1
+            }
+            cp "$src" packages/
+            (cd packages && sha256sum "$file" > "$file.sha256")
+            echo "Verified $file sha256=$actual"
+          done
+          for zip_file in packages/MemoryHub-Windows-x64.zip packages/MemoryHub-macOS-arm64.zip packages/MemoryHub-macOS-x86_64.zip; do
+            unzip -l "$zip_file" | grep -qi 'memory-hub-hook' || {
+              echo "Missing memory-hub-hook in $zip_file"
+              exit 1
+            }
+          done
+          dpkg-deb -c packages/MemoryHub-v0.7.3-Linux-amd64.deb | grep -qi 'memory-hub-hook' || {
+            echo "Missing memory-hub-hook in Linux .deb"
+            exit 1
+          }
+          echo "Verified memory-hub-hook helper in all four packages."
+      - name: Publish v0.7.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<'EOF' > release-notes.md
+          ## Highlights · 核心优化
+
+          ### English
+          - **Deterministic Agent Hooks & Dual-Layer Task Checkpoints (Schema v22):** Project-scoped lifecycle hooks (`SessionStart` / `UserPromptSubmit` / `Stop`) for Codex, Claude Code, and Cursor pair zero-extra-LLM automatic checkpoints with optional structured semantic checkpoints via MCP (`list_memory_tasks`, `get_task_context`, `save_checkpoint`). Direct loopback HTTP with a 250 ms fast connect timeout keeps hook overhead low, while offline cache and `<data-dir>/hooks/spool.jsonl` ensure uninterrupted work when the service is stopped. Desktop installers on Windows, macOS, and Linux bundle the standalone `memory-hub-hook` helper.
+          - **Hook Modes & Client Controls:** Switch between `basic`, `auto` (default), and `strict` modes on the Tools page with idempotent config preview, conflict-safe apply, and clean rollback. Interactive Cursor IDE fires all three hooks; headless `cursor-agent -p` currently fires `sessionStart` only (writes fall back to log collection).
+          - **Independent Source Controls & Faster Discovery:** Operate data sources independently with task-center import progress and pause/resume controls, paginated diagnostics, and visibility into pending files and skipped history. Changing watched folders no longer stops subsequent scans, and Codex discovery prioritizes known project paths while reusing validated log headers across projects.
+          - **Markdown Conversation Reader & Tighter MCP Schemas:** Read both user and agent messages in Markdown with a conversation outline and saved reading positions. MCP `search_context` and `read_conversation` now expose explicit Pydantic parameter bounds and descriptions, and browser reader acceptance now passes under strict CSP.
+
+          ### 中文
+          - **确定性生命周期 Hook 与双层任务检查点（Schema v22）：** 为 Codex、Claude Code 和 Cursor 提供项目级 `SessionStart` / `UserPromptSubmit` / `Stop` Hook，将 0 额外模型调用的自动检查点与可选 MCP 语义检查点（`list_memory_tasks` / `get_task_context` / `save_checkpoint`）结合。内置纯标准库直连回环传输（250 ms 快速连接超时）与离线缓存/`spool.jsonl` 队列降级；Windows、macOS 和 Linux 安装包均已内置独立的 `memory-hub-hook` 辅助程序。
+          - **Hook 运行模式与可视化接入：** 「工具接入」页支持 `basic` / `auto`（默认）/ `strict` 模式切换、幂等配置预览、冲突保护应用与回滚及触发状态展示。交互式 Cursor IDE 支持全部三项 Hook；无头命令行 `cursor-agent -p` 目前仅触发 `sessionStart` 注入（写入侧由日志采集器兜底）。
+          - **独立数据源控制与发现提速：** 各数据源支持独立操作、任务中心导入进度与暂停/恢复、诊断分页以及待处理文件/跳过历史展示。修复切换监听目录后停止扫描的问题，Codex 发现优先检查已知项目并在项目间复用已校验日志头。
+          - **Markdown 对话阅读器与更严谨的 MCP 接口：** 用户与 Agent 消息均支持 Markdown 渲染、对话目录和阅读位置记忆；为 MCP `search_context` 与 `read_conversation` 补充显式 Pydantic 参数范围约束与说明，并修复严格 CSP 下的浏览器验收测试。
+
+          ## Installation / 安装
+
+          Quit Memory Hub and verify the matching SHA-256 checksum before upgrading. On Windows x64, extract the entire ZIP and run `Install.cmd`. On macOS, choose `arm64` for Apple Silicon or `x86_64` for Intel. The macOS builds use ad hoc signatures and are not notarized. The Linux amd64 package is a DEB tested on Ubuntu 24.04. All desktop packages include `memory-hub-hook`.
+
+          升级前请退出 Memory Hub，并核对安装包对应的 SHA-256 校验值。Windows x64 用户请完整解压后运行 `Install.cmd`。Apple Silicon 请选 `arm64`，Intel Mac 请选 `x86_64`。macOS 安装包使用临时签名，未经 Apple 公证。Linux amd64 为适用于 Ubuntu 24.04 的 DEB 包。所有桌面安装包均已内置 `memory-hub-hook`。
+
+          [Full changelog / 完整变更](https://github.com/jz35/Memory-Hub/compare/v0.7.2...v0.7.3) · [Agent Hooks Guide / Hook 指南](https://github.com/jz35/Memory-Hub/blob/v0.7.3/docs/guide/agent-hooks.md) · [Downloads](https://jz35.github.io/Memory-Hub/#downloads) · [Demo](https://jz35.github.io/Memory-Hub/demo.html)
+          EOF
+          gh release create v0.7.3 -R "$repo" --verify-tag --title 'Memory Hub v0.7.3' --notes-file release-notes.md packages/*
