@@ -7,7 +7,7 @@
 #downloads{margin:48px auto 20px;text-align:left;border-block:1px solid #8884;padding:24px 0}#downloads h2{margin:0}#downloads a,nav a[href^="#"]{text-decoration:underline;text-underline-offset:4px}#downloads select{font:inherit;color:inherit;background:transparent;padding:6px;border-radius:8px;max-width:100%}option{background:Canvas;color:CanvasText}.platforms{display:grid;grid-template-columns:repeat(auto-fit,minmax(212px,1fr));gap:12px;margin:20px 0}.platforms div{padding:16px;border:1px solid #8884;border-radius:12px;overflow-wrap:anywhere}.platforms span,.platforms a{display:block;margin-top:8px;font-size:14px}.links{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}@media(max-width:540px){nav{gap:12px;font-size:14px;flex-wrap:wrap}}
 </style>
 <nav><b>Memory Hub</b><a href="#downloads">Downloads</a><button id="lang">中文</button><a href="https://github.com/jz35/Memory-Hub">GitHub ↗</a></nav>
-<main><small>V0.7.1 · MIT</small><h1>One project. Many agents.</h1>
+<main><small>V0.7.2 · MIT</small><h1>One project. Many agents.</h1>
 <p>Did the team settle on five minutes or ten? Follow a decision across multiple coding agents. Explore synthetic chats without installing anything or connecting an account.</p>
 <a href="demo.html">Open full page ↗</a>
 <iframe title="Memory Hub · Interactive demo" src="demo.html"></iframe><section id="downloads">
@@ -16,40 +16,62 @@
 <div id="state" role="status"></div>
 <div class="platforms"></div>
 <div class="links"><a href="https://github.com/jz35/Memory-Hub/releases">All releases</a>
-<a href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.7.1.zip">v0.7.1 · Source ZIP</a>
+<a href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.7.2.zip">v0.7.2 · Source ZIP</a>
 <a href="https://github.com/jz35/Memory-Hub#demo">Run from source</a></div></section></main>
 <footer><a href="LICENSE">MIT</a><a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a></footer>
 <script>
 const button=document.querySelector('button'),els=[button,document.querySelector('h1'),document.querySelector('p'),document.querySelector('main a')],en=els.map(e=>e.textContent),zh=['English','一个项目，多个 Agent。','验证码有效期最终定了五分钟，还是十分钟？在多个编程 Agent 的对话里追溯这次决定。演示使用合成数据，无需安装或登录。','全页体验 ↗'];
 function render(c){document.documentElement.lang=c?'zh-CN':'en';els.forEach((e,i)=>e.textContent=(c?zh:en)[i]);downloads()}
 const root='https://github.com/jz35/Memory-Hub',pick=document.querySelector('select'),grid=document.querySelector('.platforms');
-const bundled=['v0.7.1','v0.7.0'].map(tag_name=>({
+const bundled=['v0.7.2','v0.7.1','v0.7.0'].map(tag_name=>({
  tag_name,prerelease:false,
  assets:['MemoryHub-Windows-x64.zip','MemoryHub-macOS-arm64.zip','MemoryHub-macOS-x86_64.zip','MemoryHub-'+tag_name+'-Linux-amd64.deb']
  .flatMap(n=>[n,n+'.sha256']).map(name=>({name,state:'uploaded',browser_download_url:root+'/releases/download/'+tag_name+'/'+name}))
 }));
-let releases=bundled,phase='loading';
+let releases=bundled,phase='loading',selectedTag=null;
 const platforms=[['Windows · x64',/windows.*(?:x64|amd64).*\.(zip|msi|exe)$/i,'windows'],['macOS · Apple Silicon',/macos.*(?:arm64|aarch64).*\.(zip|dmg|pkg)$/i,'macos'],['macOS · Intel',/macos.*(?:x86_64|x64).*\.(zip|dmg|pkg)$/i,'macos'],['Linux · amd64',/linux.*(?:amd64|x64).*\.deb$/i]];
+function assetsFor(r){
+ return (r?.assets||[]).filter(a=>a.state==='uploaded'&&a.browser_download_url.startsWith(root+'/releases/download/'+encodeURIComponent(r.tag_name)+'/'));
+}
+function complete(r){
+ const assets=assetsFor(r);
+ return platforms.every(([,pattern])=>{
+  const file=assets.find(a=>pattern.test(a.name));
+  return file&&assets.some(a=>a.name===file.name+'.sha256');
+ });
+}
+function stableVersion(r){
+ const match=/^v?(\d+)\.(\d+)\.(\d+)$/.exec(r.tag_name);
+ return !r.prerelease&&match?match.slice(1).map(Number):null;
+}
+function newestComplete(){
+ return releases.filter(r=>stableVersion(r)&&complete(r)).sort((a,b)=>{
+  const x=stableVersion(a),y=stableVersion(b);
+  return y[0]-x[0]||y[1]-x[1]||y[2]-x[2];
+ })[0];
+}
 function downloads(){
  const cn=document.documentElement.lang==='zh-CN',tr=(a,b)=>cn?a:b;
  const title=tr('下载安装包','Downloads');
  document.querySelector('h2').textContent=document.querySelector('nav a').textContent=title;
- document.querySelectorAll('.links a').forEach((a,i)=>a.textContent=(cn?['全部版本','v0.7.1 · 源码 ZIP','从源码运行']:['All releases','v0.7.1 · Source ZIP','Run from source'])[i]);
- const idx=Math.max(0,pick.selectedIndex);pick.hidden=!releases.length;
+ document.querySelectorAll('.links a').forEach((a,i)=>a.textContent=(cn?['全部版本','v0.7.2 · 源码 ZIP','从源码运行']:['All releases','v0.7.2 · Source ZIP','Run from source'])[i]);
+ const recommended=newestComplete();
+ const r=releases.find(r=>r.tag_name===selectedTag)||recommended||releases.find(r=>!r.prerelease)||releases[0];
+ pick.hidden=!releases.length;
  pick.replaceChildren(...releases.map(r=>new Option(r.tag_name+(r.prerelease?tr(' · 预发布',' · Pre-release'):''),r.tag_name)));
- pick.selectedIndex=idx;
- const r=releases[idx];
+ if(r)pick.value=r.tag_name;
+ document.querySelector('main small').textContent=recommended?recommended.tag_name.toUpperCase()+' · MIT':'MIT';
  const source=document.querySelector('.links a:nth-child(2)');
  if(r){
   source.href=root+'/archive/refs/tags/'+encodeURIComponent(r.tag_name)+'.zip';
   source.textContent=r.tag_name+tr(' · 源码 ZIP',' · Source ZIP');
  }
- document.querySelector('#state').textContent=r?'':phase==='loading'?tr('正在查询版本…','Checking releases…'):phase==='error'?tr('暂时无法获取版本，请查看全部版本。','Check All releases for available downloads.'):tr('尚未发布桌面安装包，可先从源码运行。','No installers published yet. Try the source preview below.');
+ document.querySelector('#state').textContent=phase==='loading'?tr('正在查询最新版本…','Checking for newer releases…'):phase==='error'?tr('暂时无法查询最新版本，正在显示已知版本。','Unable to check for newer releases; showing known versions.'):!recommended?tr('未找到完整稳定版，请查看全部版本。','No complete stable release found; check All releases.'):'';
  grid.replaceChildren();
  for(const [name,pattern,guide] of platforms){
   const card=document.createElement('div');card.textContent=name;grid.append(card);
   function link(label,url){const a=document.createElement('a');a.textContent=label;a.href=url;card.append(a)}
-  const assets=(r?.assets||[]).filter(a=>a.state==='uploaded'&&a.browser_download_url.startsWith(root+'/releases/download/'));
+  const assets=assetsFor(r);
   const file=assets.find(a=>pattern.test(a.name));
   if(file){link(file.name,file.browser_download_url);const sum=assets.find(a=>a.name===file.name+'.sha256');if(sum)link('SHA-256',sum.browser_download_url)}
   else if(r){const note=document.createElement('span');note.textContent=tr('此版本未提供','Unavailable for this version');card.append(note)}
@@ -57,12 +79,11 @@ function downloads(){
   else link(tr('源码运行指南','Source guide'),root+'#demo');
  }
 }
-pick.onchange=downloads;
-Promise.resolve().then(()=>fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100',{credentials:'omit',signal:AbortSignal.timeout(9000)})).then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{const available=rows.filter(r=>!r.draft&&r.assets.some(a=>platforms.some(p=>p[1].test(a.name))));if(available.some(r=>r.tag_name===bundled[0].tag_name)){
- const selected=pick.value;
- releases=available.concat(bundled.filter(r=>!available.some(a=>a.tag_name===r.tag_name)));
- downloads();
- if(selected)pick.value=selected;
-}phase='ready';downloads()}).catch(()=>{phase='error';downloads()});
+pick.onchange=()=>{selectedTag=pick.value;downloads()};
+Promise.resolve().then(()=>fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100',{credentials:'omit',signal:AbortSignal.timeout(9000)})).then(r=>{if(!r.ok)throw Error();return r.json()}).then(rows=>{
+ const available=rows.filter(r=>!r.draft&&assetsFor(r).some(a=>platforms.some(p=>p[1].test(a.name))));
+ releases=available.concat(bundled.filter(r=>!rows.some(a=>a.tag_name===r.tag_name)));
+ phase='ready';downloads();
+}).catch(()=>{phase='error';downloads()});
 button.onclick=()=>render(document.documentElement.lang==='en');render(false)
 </script></html>
