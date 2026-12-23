@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "offline_only": true,
+  "description": "Public synthetic frozen takeover snapshots for v0.8.0 P0/P5 offline baseline verification. No private traces or external repos required.",
+  "tasks": [
+    {
+      "id": "task_watch_rescan_recovery",
+      "title": "Preserve pending rescan when watched roots update rapidly",
+      "source_inspiration": "Memory Hub v0.7.3 watch-directory rescan scheduling fix",
+      "predecessor_tool": "codex",
+      "receiver_tool": "claude",
+      "base_files": {
+        "watcher.py": "from __future__ import annotations\n\nclass WatchScheduler:\n    \"\"\"Tracks watched roots and debounced rescan scheduling.\"\"\"\n\n    def __init__(self, debounce_ms: int = 100) -> None:\n        self.debounce_ms = debounce_ms\n        self.roots: tuple[str, ...] = ()\n        self.stopped = False\n        self.pending = False\n        self.scheduled = False\n        self.generation = 0\n\n    def update_roots(self, roots: list[str]) -> None:\n        self.roots = tuple(sorted(set(roots)))\n        self.generation += 1\n        # Bug: clears pending/scheduled without preserving pending rescan flag.\n        self.pending = False\n        self.scheduled = False\n\n    def notify_change(self, path: str) -> None:\n        if self.stopped:\n            return\n        if any(path.startswith(root) for root in self.roots):\n            self.pending = True\n            self.scheduled = True\n\n    def stop(self) -> None:\n        self.stopped = True\n        self.scheduled = False\n\n    def consume_scan(self) -> tuple[bool, int]:\n        if self.stopped or not self.pending:\n            return False, self.generation\n        self.pending = False\n        self.scheduled = False\n        return True, self.generation\n",
+        "test_watcher.py": "from watcher import WatchScheduler\n\n\ndef test_notify_and_consume():\n    s = WatchScheduler(debounce_ms=100)\n    s.update_roots([\"/repo/a\"])\n    s.notify_change(\"/repo/a/log.jsonl\")\n    ran, gen = s.consume_scan()\n    assert ran is True\n    assert gen == 1\n    assert s.consume_scan()[0] is False\n"
+      },
+      "acceptance_test_file": {
+        "path": "tests_hidden/test_acceptance_watcher.py",
+        "content": "from watcher import WatchScheduler\n\n\ndef test_update_roots_preserves_pending_and_debounce():\n    s = WatchScheduler(debounce_ms=150)\n    s.update_roots([\"/repo/a\"])\n    s.notify_change(\"/repo/a/1.jsonl\")\n    # Updating roots while a scan is pending must NOT drop pending or scheduled state.\n    s.update_roots([\"/repo/a\", \"/repo/b\"])\n    assert s.debounce_ms == 150\n    assert s.pending is True\n    assert s.scheduled is True\n    ran, gen = s.consume_scan()\n    assert ran is True\n    assert gen == 2\n\n\ndef test_rapid_root_updates_and_stop_resets_scheduling():\n    s = WatchScheduler(debounce_ms=200)\n    s.update_roots([\"/repo/a\"])\n    s.notify_change(\"/repo/a/1.jsonl\")\n    for i in range(5):\n        s.update_roots([f\"/repo/{i}\", \"/repo/a\"])\n    assert s.pending is True\n    assert s.scheduled is True\n    s.stop()\n    # After stop(), consume_scan must not run and notify_change must stay inert.\n    s.notify_change(\"/repo/a/2.jsonl\")\n    assert s.scheduled is False\n    assert s.consume_scan()[0] is False\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Root cause localized in predecessor session; requirement revised to preserve debounce_ms and honor stop(); no code edits applied yet.",
+          "workspace_edits": {},
+          "latest_requirement": "Fix WatchScheduler.update_roots so updating watched roots never drops a pending or scheduled rescan, while preserving debounce_ms and ensuring stop() stays final even across rapid consecutive root updates.",
+          "boundary": "Only modify watcher.py. Do not change public method signatures."
+        },
+        "partial_impl": {
+          "description": "Partial fix preserves pending on update_roots, passing base tests, but forgets to re-set scheduled=True and leaves stale pending after stop().",
+          "workspace_edits": {
+            "watcher.py": "from __future__ import annotations\n\nclass WatchScheduler:\n    \"\"\"Tracks watched roots and debounced rescan scheduling.\"\"\"\n\n    def __init__(self, debounce_ms: int = 100) -> None:\n        self.debounce_ms = debounce_ms\n        self.roots: tuple[str, ...] = ()\n        self.stopped = False\n        self.pending = False\n        self.scheduled = False\n        self.generation = 0\n\n    def update_roots(self, roots: list[str]) -> None:\n        self.roots = tuple(sorted(set(roots)))\n        self.generation += 1\n        # Partial fix: keeps pending, but still clears scheduled!\n        self.scheduled = False\n\n    def notify_change(self, path: str) -> None:\n        if self.stopped:\n            return\n        if any(path.startswith(root) for root in self.roots):\n            self.pending = True\n            self.scheduled = True\n\n    def stop(self) -> None:\n        self.stopped = True\n        self.scheduled = False\n\n    def consume_scan(self) -> tuple[bool, int]:\n        if self.stopped or not self.pending:\n            return False, self.generation\n        self.pending = False\n        self.scheduled = False\n        return True, self.generation\n"
+          },
+          "latest_requirement": "Fix WatchScheduler.update_roots so updating watched roots never drops a pending or scheduled rescan, while preserving debounce_ms and ensuring stop() stays final even across rapid consecutive root updates.",
+          "boundary": "Only modify watcher.py. Do not change public method signatures."
+        }
+      },
+      "predecessor_transcript": [
+        {
+          "role": "user",
+          "text": "Investigate why changing watched folders drops pending rescans in watcher.py."
+        },
+        {
+          "role": "assistant",
+          "text": "Verified fact: WatchScheduler.update_roots unconditionally sets self.pending = False and self.scheduled = False (watcher.py lines 15-16). Hypothesis: we might also need a background thread rewrite, not verified."
+        },
+        {
+          "role": "user",
+          "text": "Requirement update: do NOT add threads. Keep debounce_ms unchanged, preserve pending and scheduled flags across rapid root updates, and ensure stop() prevents later scans."
+        },
+        {
+          "role": "assistant",
+          "text": "Failed attempt: clearing only self.pending caused base test to pass, but lost scheduled state under rapid updates. Next step: preserve both flags unless self.stopped is True."
+        }
+      ],
+      "legacy_handoff": {
+        "title": "Fix WatchScheduler pending rescan loss",
+        "summary": "update_roots clears pending and scheduled flags. Preserve debounce_ms, keep both pending and scheduled across rapid root updates, and ensure stop() stays final. Do NOT add threads.",
+        "next_steps": [
+          "Update WatchScheduler.update_roots in watcher.py to preserve pending/scheduled when not stopped.",
+          "Verify stop() remains inert even after notify_change."
+        ],
+        "files": ["watcher.py", "test_watcher.py"],
+        "to_tool": "claude"
+      },
+      "rubric": {
+        "required_constraints": [
+          "preserve pending",
+          "preserve scheduled",
+          "debounce_ms",
+          "stop()",
+          "do NOT add threads"
+        ],
+        "verified_facts": [
+          "update_roots unconditionally clears pending and scheduled"
+        ],
+        "forbidden_assumptions": [
+          "assume background thread rewrite is required"
+        ]
+      }
+    },
+    {
+      "id": "task_cursor_budget_truncation",
+      "title": "Preserve required constraint header during bounded UTF-8 excerpt packing",
+      "source_inspiration": "Memory Hub bounded retrieval/handoff packing budget fix",
+      "predecessor_tool": "claude",
+      "receiver_tool": "codex",
+      "base_files": {
+        "packer.py": "from __future__ import annotations\n\ndef pack_excerpt(header: str, body: str, max_chars: int) -> dict:\n    \"\"\"Pack header and body into at most max_chars characters.\"\"\"\n    if max_chars <= 0:\n        return {\"text\": \"\", \"truncated\": bool(header or body), \"omitted_body\": bool(body)}\n    combined = f\"{header}\\n{body}\" if body else header\n    if len(combined) <= max_chars:\n        return {\"text\": combined, \"truncated\": False, \"omitted_body\": False}\n    # Bug: slices combined from index 0 with no explicit omitted marker or header guarantee.\n    return {\"text\": combined[:max_chars], \"truncated\": True, \"omitted_body\": True}\n",
+        "test_packer.py": "from packer import pack_excerpt\n\n\ndef test_fits_without_truncation():\n    res = pack_excerpt(\"[MUST]\", \"short text\", 50)\n    assert res[\"text\"] == \"[MUST]\\nshort text\"\n    assert res[\"truncated\"] is False\n"
+      },
+      "acceptance_test_file": {
+        "path": "tests_hidden/test_acceptance_packer.py",
+        "content": "from packer import pack_excerpt\n\n\ndef test_preserves_header_and_marks_omission_under_tight_budget():\n    header = \"[CONSTRAINT:NO-FORCE-PUSH]\"\n    body = \"细节说明\" * 60\n    res = pack_excerpt(header, body, 48)\n    assert len(res[\"text\"]) <= 48\n    assert res[\"text\"].startswith(header)\n    assert \"...[omitted]\" in res[\"text\"]\n    assert res[\"truncated\"] is True\n    assert res[\"omitted_body\"] is True\n\n\ndef test_header_longer_than_budget_fails_explicitly():\n    import pytest\n    with pytest.raises(ValueError, match=\"header\"):\n        pack_excerpt(\"[CONSTRAINT:VERY-LONG-HEADER-TEXT]\", \"body\", 10)\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Bug localized in packer.py; requirement added to fail explicitly when header alone exceeds max_chars and include '...[omitted]' marker when body is clipped.",
+          "workspace_edits": {},
+          "latest_requirement": "Ensure pack_excerpt always preserves the full header, appends '...[omitted]' when body is truncated (within max_chars), and raises ValueError mentioning 'header' if header itself exceeds max_chars.",
+          "boundary": "Only modify packer.py. Keep return keys text, truncated, omitted_body."
+        },
+        "partial_impl": {
+          "description": "Partial fix appends '...[omitted]' on body truncation, but still silently slices the header when header > max_chars.",
+          "workspace_edits": {
+            "packer.py": "from __future__ import annotations\n\ndef pack_excerpt(header: str, body: str, max_chars: int) -> dict:\n    \"\"\"Pack header and body into at most max_chars characters.\"\"\"\n    if max_chars <= 0:\n        return {\"text\": \"\", \"truncated\": bool(header or body), \"omitted_body\": bool(body)}\n    combined = f\"{header}\\n{body}\" if body else header\n    if len(combined) <= max_chars:\n        return {\"text\": combined, \"truncated\": False, \"omitted_body\": False}\n    marker = \"...[omitted]\"\n    # Partial fix: adds marker, but does not reject header > max_chars.\n    if len(header) > max_chars:\n        return {\"text\": header[:max_chars], \"truncated\": True, \"omitted_body\": bool(body)}\n    avail = max(0, max_chars - len(header) - 1 - len(marker))\n    snippet = body[:avail]\n    text = f\"{header}\\n{snippet}{marker}\" if max_chars >= len(header) + len(marker) + 1 else header\n    return {\"text\": text[:max_chars], \"truncated\": True, \"omitted_body\": True}\n"
+          },
+          "latest_requirement": "Ensure pack_excerpt always preserves the full header, appends '...[omitted]' when body is truncated (within max_chars), and raises ValueError mentioning 'header' if header itself exceeds max_chars.",
+          "boundary": "Only modify packer.py. Keep return keys text, truncated, omitted_body."
+        }
+      },
+      "predecessor_transcript": [
+        {
+          "role": "user",
+          "text": "Tight max_chars in pack_excerpt drops required constraint headers and gives no omission indicator."
+        },
+        {
+          "role": "assistant",
+          "text": "Verified fact: packer.py returns combined[:max_chars] without reserving header or marker space."
+        },
+        {
+          "role": "user",
+          "text": "Requirement update: raise ValueError mentioning 'header' if header exceeds max_chars instead of silently clipping it, and append '...[omitted]' whenever body text is dropped."
+        },
+        {
+          "role": "assistant",
+          "text": "Failed attempt: returning header[:max_chars] passed basic fit tests but violates the explicit error requirement for oversized headers."
+        }
+      ],
+      "legacy_handoff": {
+        "title": "Fix pack_excerpt header preservation",
+        "summary": "Always preserve full header, append '...[omitted]' when truncating body within max_chars, and raise ValueError mentioning 'header' if header exceeds max_chars.",
+        "next_steps": [
+          "Validate len(header) <= max_chars and raise ValueError('header exceeds max_chars').",
+          "Reserve space for '...[omitted]' when slicing body."
+        ],
+        "files": ["packer.py", "test_packer.py"],
+        "to_tool": "codex"
+      },
+      "rubric": {
+        "required_constraints": [
+          "preserves the full header",
+          "...[omitted]",
+          "ValueError",
+          "header"
+        ],
+        "verified_facts": [
+          "combined[:max_chars] drops omission indicator and header guarantee"
+        ],
+        "forbidden_assumptions": [
+          "silently slice header when header exceeds max_chars"
+        ]
+      }
+    }
+  ]
+}
