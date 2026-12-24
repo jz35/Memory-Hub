@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from ..collaboration_models import (
     ExecutionPolicy,
-    ReviewDecision,
     RunnerEvent,
     RunResult,
     TERMINAL,
@@ -30,6 +29,7 @@ from ..integrations.collaboration_policy import (
     validate_policy,
 )
 from .cursors import pack, unpack
+from ..modules.collaboration.public import ReviewTaskCommand, build_review_task_use_case
 
 CHUNK = 8192
 _UNSET = object()
@@ -55,6 +55,7 @@ class Collaboration(Delegation):
         self.listeners = {}
         self.commit_hooks = set()
         self.listener_lock = Lock()
+        self._review_use_case = build_review_task_use_case(self)
 
     def _sql(self, sql, *args):
         return self.store.db.execute(sql, args)
@@ -642,63 +643,29 @@ class Collaboration(Delegation):
             self.request_cancel(p, child["id"], child["state_version"])
         return cancelled
 
-    @atomic
-    def record_review(self, p, key, decision, expected_version):
-        t = self._task(p, key)
-        require(isinstance(decision, ReviewDecision))
-        identifier(decision.review_id)
-        previous = self._sql("SELECT * FROM collaboration_reviews WHERE id=?", decision.review_id).fetchone()
-        if previous:
-            require(
-                previous["task_id"] == key and previous["decision"] == encode(decision), "review conflict"
+    def record_review_result(
+        self,
+        p,
+        key,
+        decision,
+        expected_version,
+        *,
+        authorize=None,
+        validate_evidence_refs=None,
+    ):
+        return self._review_use_case.execute_with_status(
+            ReviewTaskCommand(
+                project_id=p,
+                task_id=key,
+                decision=decision,
+                expected_version=expected_version,
+                authorize=authorize,
+                validate_evidence_refs=validate_evidence_refs,
             )
-            return self._public(t)
-        _, policy = self._current(p, t)
-        require(
-            type(expected_version) is int
-            and type(decision.revision) is int
-            and t["state_version"] == expected_version
-            and t["review_state"] == "pending"
-            and t["revision"] == decision.revision
-            and t["attempt_id"] == decision.attempt_id
-            and t["code_digest"] == decision.code_digest
-            and not t["wait_reason"]
         )
-        require(
-            decision.verdict in ("approved", "changes_requested")
-            and isinstance(decision.findings, str)
-            and isinstance(decision.validation_refs, (list, tuple))
-            and 0 < len(decision.validation_refs) <= 1024
-        )
-        for ref in decision.validation_refs:
-            identifier(ref)
-        if decision.findings or decision.verdict == "changes_requested":
-            clean(decision.findings, 16384)
-        self._sql(
-            "INSERT INTO collaboration_reviews VALUES(?,?,?,?,?)",
-            decision.review_id,
-            key,
-            t["attempt_id"],
-            encode(decision),
-            utcnow(),
-        )
-        fields = {"review_state": decision.verdict}
-        if decision.verdict == "changes_requested":
-            limit = self._spec(t)["rework_limit"]
-            if t["rework_count"] >= (policy.rework_limit if limit is None else limit):
-                fields.update(wait_reason="rework_limit")
-            elif t["execution_seconds"] >= policy.total_seconds:
-                fields.update(wait_reason="execution_limit")
-            else:
-                fields.update(state="authorized", execution_state="rework")
-        evidence = None
-        if decision.findings:
-            evidence, _ = self._save_evidence(t, "review", decision.findings, False)
-        if decision.verdict == "approved" and not t["readonly"] and policy.mode != "legacy":
-            row = self.policy(p)
-            if not (policy.auto_accept and t["grant_id"] == row["grant_id"]):
-                fields["wait_reason"] = "accept_changes"
-        return self._update(t, "review", {"review_id": decision.review_id}, evidence=evidence, **fields)
+
+    def record_review(self, p, key, decision, expected_version):
+        return self.record_review_result(p, key, decision, expected_version).task
 
     @atomic
     def begin_integration(self, p, key, code_digest, before, after, expected_version, mode="auto_apply"):

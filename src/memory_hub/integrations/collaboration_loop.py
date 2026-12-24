@@ -192,26 +192,29 @@ class CollaborationLoop:
         return result
 
     def _review(self, p, key, decision, version, authorize):
-        with self.c.store.transaction():
-            if authorize:
-                authorize()
-            prior = self.c._sql(
-                "SELECT 1 FROM collaboration_reviews WHERE id=?", decision.review_id
-            ).fetchone()
-            if not prior:
-                require(decision.validation_refs and len(decision.validation_refs) <= 100)
-                for ref in decision.validation_refs:
-                    self.c._one(
-                        """SELECT seq FROM collaboration_events WHERE task_id=? AND attempt_id=?
-                                    AND evidence_id=? AND revision=?""",
-                        key,
-                        decision.attempt_id,
-                        ref,
-                        decision.revision,
-                    )
-            t = self.c.record_review(p, key, decision, version)
-            if prior:
-                return self.detail(p, key)
+        def _validate_refs():
+            require(decision.validation_refs and len(decision.validation_refs) <= 100)
+            for ref in decision.validation_refs:
+                self.c._one(
+                    """SELECT seq FROM collaboration_events WHERE task_id=? AND attempt_id=?
+                                AND evidence_id=? AND revision=?""",
+                    key,
+                    decision.attempt_id,
+                    ref,
+                    decision.revision,
+                )
+
+        result = self.c.record_review_result(
+            p,
+            key,
+            decision,
+            version,
+            authorize=authorize,
+            validate_evidence_refs=_validate_refs,
+        )
+        t = result.task
+        if result.replayed:
+            return self.detail(p, key)
         if decision.verdict == "approved" and not t["readonly"] and not t["wait_reason"]:
             try:
                 w = self.manager.load(p, key)
