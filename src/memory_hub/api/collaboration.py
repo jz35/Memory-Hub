@@ -75,8 +75,13 @@ class CollaborationAPI:
         return self.tasks.revise_task(project_id, task_id, spec, expected_version)
 
     def review(self, project_id, task_id, decision, expected_version, proof):
-        self._lead(project_id, task_id, proof)
-        return self.tasks.record_review(project_id, task_id, decision, expected_version)
+        return self.tasks.record_review_result(
+            project_id,
+            task_id,
+            decision,
+            expected_version,
+            authorize=lambda: self._lead(project_id, task_id, proof),
+        ).task
 
     def cancel(self, project_id, task_id, expected_version, proof):
         self._lead(project_id, task_id, proof)

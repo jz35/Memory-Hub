@@ -27,6 +27,10 @@ The desktop and protocol references below are primarily in Chinese. For local us
 
 采集器按来源记录读取进度，SQLite 保存消息、来源线索与全文索引。桌面界面和 MCP 共用本地服务。任务执行需要独立授权，跨设备同步按项目开启。
 
+### Architecture decisions · 架构决策记录
+
+[ADR-0001 Module boundaries / 模块边界](adr/0001-module-boundaries.md) · [ADR-0002 Unified adapter contract / 统一适配器契约](adr/0002-unified-agent-adapter-contract.md) · [ADR-0003 SQLite transaction ownership / 事务所有权](adr/0003-sqlite-transaction-ownership.md)
+
 ### Sync protocol · 同步协议
 
 [Identity / 身份](protocol/sync-identity.md) · [Local storage / 本地存储](protocol/sync-local-store.md) · [Client / 客户端](protocol/sync-client.md) · [Server / 服务端](protocol/sync-server.md)
