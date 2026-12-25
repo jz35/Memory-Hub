@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "agent_id": "example-jsonl-agent",
+  "name": "Example JSONL Agent",
+  "source": {
+    "format": "jsonl",
+    "root": "/path/to/agent/logs",
+    "routing": "cwd",
+    "max_record_bytes": 4194304,
+    "max_files": 10000
+  },
+  "fields": {
+    "session_id": "conversation.id",
+    "role": "speaker.role",
+    "text": "message.text",
+    "cwd": "workspace.cwd",
+    "message_id": "message.id",
+    "timestamp": "created_at"
+  },
+  "roles": {
+    "human": "user",
+    "model": "assistant"
+  },
+  "visible_when": {
+    "field": "visibility.public",
+    "equals": true
+  }
+}

@@ -1,0 +1,82 @@
+"""Public contract for the agents bounded context."""
+
+from .application.parity import collect_adapter_events, compare_event_sequences
+from .application.ports import (
+    CaptureAdapter,
+    ExecuteAdapter,
+    HandoffAdapter,
+    RecallAdapter,
+    ReviewAdapter,
+)
+from .application.registry import AgentRegistry
+from .domain.capabilities import (
+    CAPABILITIES,
+    AgentDescriptor,
+    AuthorizationGrant,
+    CapabilityState,
+    DeviceInstallation,
+    resolve_effective_capabilities,
+)
+from .domain.contracts import (
+    AdapterSource,
+    CapturedEvent,
+    Checkpoint,
+    ProjectHint,
+    ReadBatch,
+    SessionRef,
+    WatchSpec,
+    check_cursor_compatibility,
+    stable_event_id,
+)
+from .domain.declarative_jsonl import (
+    CompiledJsonlConfig,
+    extract_jsonl_record,
+    validate_declarative_jsonl_config,
+)
+from .infrastructure.antigravity_adapter import AntigravityCaptureAdapter
+from .infrastructure.declarative_jsonl_adapter import DeclarativeJsonlCaptureAdapter
+from .infrastructure.default_registry import build_default_agent_registry
+from .infrastructure.legacy_compat import (
+    checkpoint_from_legacy_dict,
+    checkpoint_to_legacy_dict,
+    from_legacy_source,
+    legacy_source_key,
+    to_legacy_source,
+)
+
+__all__ = [
+    "CAPABILITIES",
+    "AdapterSource",
+    "AgentDescriptor",
+    "AgentRegistry",
+    "AntigravityCaptureAdapter",
+    "AuthorizationGrant",
+    "CapabilityState",
+    "CaptureAdapter",
+    "CapturedEvent",
+    "Checkpoint",
+    "CompiledJsonlConfig",
+    "DeclarativeJsonlCaptureAdapter",
+    "DeviceInstallation",
+    "ExecuteAdapter",
+    "HandoffAdapter",
+    "ProjectHint",
+    "ReadBatch",
+    "RecallAdapter",
+    "ReviewAdapter",
+    "SessionRef",
+    "WatchSpec",
+    "build_default_agent_registry",
+    "check_cursor_compatibility",
+    "checkpoint_from_legacy_dict",
+    "checkpoint_to_legacy_dict",
+    "collect_adapter_events",
+    "compare_event_sequences",
+    "extract_jsonl_record",
+    "from_legacy_source",
+    "legacy_source_key",
+    "resolve_effective_capabilities",
+    "stable_event_id",
+    "to_legacy_source",
+    "validate_declarative_jsonl_config",
+]

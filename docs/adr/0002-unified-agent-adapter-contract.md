@@ -17,4 +17,4 @@ Built-in log collectors (Codex, Claude Code, Cursor), declarative JSONL custom s
 4. Collection batch contract (`Source`, `SessionRef`, `ProjectHint`, `WatchSpec`, `ReadBatch`, `Checkpoint`):
    - A batch returns ordered events, a candidate cursor, and `has_more`. Cursors advance **only** after durable persistence succeeds.
    - Events keep source identity, native session/event IDs, source order, nullable timestamp, role, kind, content, and evidence references. Missing native IDs fall back to `(source, generation, record_offset, line_index)`, never message text alone.
-5. Custom JSONL sources stay strictly declarative (precompiled selectors, field/role maps, size limits); arbitrary scripts, shell commands, and dynamic expressions are forbidden.
+5. Custom JSONL sources stay strictly declarative (precompiled selectors, field/role maps, size limits); arbitrary scripts, shell commands, and dynamic expressions are forbidden. See [examples/custom-agent-jsonl.json](../../examples/custom-agent-jsonl.json).
