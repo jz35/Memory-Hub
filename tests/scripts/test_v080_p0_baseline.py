@@ -74,6 +74,15 @@ def test_ingestion_baseline_mini_and_environment_audit(tmp_path):
     assert append["avg_iter_logs_calls_per_append"] > 0
     assert append["avg_files_enumerated_per_append"] > 0
 
+    targeted = baseline.run_ingestion_baseline(
+        tmp_path / "ing_targeted", scale="mini", seed=20261216, append_samples=5, targeted=True
+    )
+    assert targeted["scheduling_mode"] == "targeted"
+    assert targeted["exact_count_match"] is True
+    assert targeted["single_file_append"]["all_searchable"] is True
+    assert targeted["single_file_append"]["avg_iter_logs_calls_per_append"] == 0.0
+    assert targeted["single_file_append"]["avg_files_enumerated_per_append"] == 0.0
+
 
 def test_takeover_baseline_freezes_fail_acceptance_offline(tmp_path):
     baseline = _load("v080_p0_baseline")

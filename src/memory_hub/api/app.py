@@ -119,7 +119,13 @@ def create_app(config, *, delivery=None):
             cleanup.callback(close_store)
             discovery = DiscoveryManager(store)
             scout = ProjectScout(store, discovery, config)
-            collector = Collector(store, list(config.sources), discovery=discovery, scout=scout)
+            collector = Collector(
+                store,
+                list(config.sources),
+                discovery=discovery,
+                scout=scout,
+                targeted_scheduling=config.targeted_scheduling,
+            )
             sync = SyncRuntime()
             runtime = Runtime(
                 config=config,
