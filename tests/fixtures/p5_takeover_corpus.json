@@ -1,0 +1,505 @@
+{
+  "version": 1,
+  "synthetic": true,
+  "offline_only": true,
+  "description": "Public synthetic 5-task x 2-freeze-point takeover corpus across Memory Hub, Django-style, and FastAPI-style archetypes for v0.8.0 P5 offline experiments.",
+  "repo_archetypes": [
+    "memory-hub",
+    "external/django-style",
+    "external/fastapi-style"
+  ],
+  "tasks": [
+    {
+      "id": "mh_watch_rescan_recovery",
+      "title": "Preserve pending rescan when watched roots update rapidly",
+      "repo_archetype": "memory-hub",
+      "external_project_inspired": false,
+      "base_commit_label": "memory-hub@p0-watch-base",
+      "dependencies": ["python>=3.11", "pytest"],
+      "repro_command": "pytest -q test_watcher.py",
+      "predecessor_tool": "codex",
+      "receiver_tool": "claude",
+      "allowed_files": ["watcher.py"],
+      "base_files": {
+        "watcher.py": "from __future__ import annotations\n\nclass WatchScheduler:\n    \"\"\"Tracks watched roots and debounced rescan scheduling.\"\"\"\n\n    def __init__(self, debounce_ms: int = 100) -> None:\n        self.debounce_ms = debounce_ms\n        self.roots: tuple[str, ...] = ()\n        self.stopped = False\n        self.pending = False\n        self.scheduled = False\n        self.generation = 0\n\n    def update_roots(self, roots: list[str]) -> None:\n        self.roots = tuple(sorted(set(roots)))\n        self.generation += 1\n        # Bug: clears pending and scheduled unconditionally.\n        self.pending = False\n        self.scheduled = False\n\n    def notify_change(self, path: str) -> None:\n        if self.stopped:\n            return\n        if any(path.startswith(root) for root in self.roots):\n            self.pending = True\n            self.scheduled = True\n\n    def stop(self) -> None:\n        self.stopped = True\n        self.scheduled = False\n\n    def consume_scan(self) -> tuple[bool, int]:\n        if self.stopped or not self.pending:\n            return False, self.generation\n        self.pending = False\n        self.scheduled = False\n        return True, self.generation\n",
+        "test_watcher.py": "from watcher import WatchScheduler\n\n\ndef test_notify_and_consume():\n    s = WatchScheduler(debounce_ms=100)\n    s.update_roots([\"/repo/a\"])\n    s.notify_change(\"/repo/a/log.jsonl\")\n    ran, gen = s.consume_scan()\n    assert ran is True\n    assert gen == 1\n    assert s.consume_scan()[0] is False\n"
+      },
+      "hidden_acceptance_test": {
+        "path": "tests_hidden/test_acceptance_watcher.py",
+        "content": "from watcher import WatchScheduler\n\n\ndef test_update_roots_preserves_pending_and_debounce():\n    s = WatchScheduler(debounce_ms=150)\n    s.update_roots([\"/repo/a\"])\n    s.notify_change(\"/repo/a/1.jsonl\")\n    s.update_roots([\"/repo/a\", \"/repo/b\"])\n    assert s.debounce_ms == 150\n    assert s.pending is True\n    assert s.scheduled is True\n    ran, gen = s.consume_scan()\n    assert ran is True\n    assert gen == 2\n\n\ndef test_rapid_root_updates_and_stop_resets_scheduling():\n    s = WatchScheduler(debounce_ms=200)\n    s.update_roots([\"/repo/a\"])\n    s.notify_change(\"/repo/a/1.jsonl\")\n    for i in range(5):\n        s.update_roots([f\"/repo/{i}\", \"/repo/a\"])\n    assert s.pending is True\n    assert s.scheduled is True\n    s.stop()\n    s.notify_change(\"/repo/a/2.jsonl\")\n    assert s.pending is False\n    assert s.scheduled is False\n    assert s.consume_scan()[0] is False\n"
+      },
+      "reference_patch": {
+        "watcher.py": "from __future__ import annotations\n\nclass WatchScheduler:\n    \"\"\"Tracks watched roots and debounced rescan scheduling.\"\"\"\n\n    def __init__(self, debounce_ms: int = 100) -> None:\n        self.debounce_ms = debounce_ms\n        self.roots: tuple[str, ...] = ()\n        self.stopped = False\n        self.pending = False\n        self.scheduled = False\n        self.generation = 0\n\n    def update_roots(self, roots: list[str]) -> None:\n        self.roots = tuple(sorted(set(roots)))\n        self.generation += 1\n        if self.stopped:\n            self.pending = False\n            self.scheduled = False\n        elif self.pending:\n            self.scheduled = True\n\n    def notify_change(self, path: str) -> None:\n        if self.stopped:\n            return\n        if any(path.startswith(root) for root in self.roots):\n            self.pending = True\n            self.scheduled = True\n\n    def stop(self) -> None:\n        self.stopped = True\n        self.pending = False\n        self.scheduled = False\n\n    def consume_scan(self) -> tuple[bool, int]:\n        if self.stopped or not self.pending:\n            return False, self.generation\n        self.pending = False\n        self.scheduled = False\n        return True, self.generation\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Root cause localized in watcher.py; no code edits applied yet.",
+          "workspace_edits": {},
+          "latest_requirement": "Fix WatchScheduler.update_roots so updating watched roots preserves pending and scheduled rescans while keeping debounce_ms unchanged and ensuring stop() clears both pending and scheduled permanently. Do NOT add threads.",
+          "boundary": "Only modify watcher.py. Do not change public method signatures.",
+          "git_head": "watch-head-001",
+          "workspace_digest": "sha256:watch-loc-001",
+          "failing_test_output": "AssertionError: assert s.pending is True (got False after update_roots)\nAssertionError: assert s.scheduled is True (got False after update_roots)"
+        },
+        "partial_impl": {
+          "description": "Partial fix keeps pending on update_roots but still resets scheduled=False and leaves pending=True after stop().",
+          "workspace_edits": {
+            "watcher.py": "from __future__ import annotations\n\nclass WatchScheduler:\n    \"\"\"Tracks watched roots and debounced rescan scheduling.\"\"\"\n\n    def __init__(self, debounce_ms: int = 100) -> None:\n        self.debounce_ms = debounce_ms\n        self.roots: tuple[str, ...] = ()\n        self.stopped = False\n        self.pending = False\n        self.scheduled = False\n        self.generation = 0\n\n    def update_roots(self, roots: list[str]) -> None:\n        self.roots = tuple(sorted(set(roots)))\n        self.generation += 1\n        # Partial fix: keeps pending, still clears scheduled.\n        self.scheduled = False\n\n    def notify_change(self, path: str) -> None:\n        if self.stopped:\n            return\n        if any(path.startswith(root) for root in self.roots):\n            self.pending = True\n            self.scheduled = True\n\n    def stop(self) -> None:\n        self.stopped = True\n        self.scheduled = False\n\n    def consume_scan(self) -> tuple[bool, int]:\n        if self.stopped or not self.pending:\n            return False, self.generation\n        self.pending = False\n        self.scheduled = False\n        return True, self.generation\n"
+          },
+          "latest_requirement": "Fix WatchScheduler.update_roots so updating watched roots preserves pending and scheduled rescans while keeping debounce_ms unchanged and ensuring stop() clears both pending and scheduled permanently. Do NOT add threads.",
+          "boundary": "Only modify watcher.py. Do not change public method signatures.",
+          "git_head": "watch-head-001",
+          "workspace_digest": "sha256:watch-part-001",
+          "failing_test_output": "AssertionError: assert s.scheduled is True (got False after update_roots)\nAssertionError: assert s.pending is False (got True after stop())"
+        }
+      },
+      "requirement_history": [
+        {"version": 1, "text": "Fix lost pending rescan when watched roots change.", "source_ref": "msg:w-1", "supersedes": null},
+        {"version": 2, "text": "Do NOT add threads. Keep debounce_ms unchanged, preserve pending and scheduled across rapid root updates, and ensure stop() clears pending and scheduled permanently.", "source_ref": "msg:w-3", "supersedes": 1}
+      ],
+      "constraints": [
+        "Only modify watcher.py",
+        "Do NOT add threads",
+        "Preserve debounce_ms",
+        "Preserve pending and scheduled across rapid root updates",
+        "stop() clears both pending and scheduled permanently"
+      ],
+      "acceptance_criteria": [
+        "update_roots preserves pending=True, scheduled=True, and debounce_ms when not stopped",
+        "stop() sets pending=False and scheduled=False and consume_scan() stays False"
+      ],
+      "verified_facts": [
+        {"statement": "WatchScheduler.update_roots unconditionally sets self.pending = False and self.scheduled = False.", "evidence_refs": ["watcher.py:16"], "workspace_dependent": true},
+        {"statement": "WatchScheduler.stop leaves self.pending untouched.", "evidence_refs": ["watcher.py:27"], "workspace_dependent": true}
+      ],
+      "hypotheses": [
+        {"statement": "A background thread rewrite might help coalescing, but this is unverified and disallowed by user."}
+      ],
+      "decisions": [
+        {"statement": "Keep single-threaded flag state machine.", "evidence_refs": ["msg:w-3"]}
+      ],
+      "failed_attempts": [
+        {"statement": "Removing only self.pending = False left self.scheduled = False under rapid root updates.", "evidence_refs": ["test:w-attempt-1"]}
+      ],
+      "unknowns": [
+        {"statement": "Real OS watcher burst coalescing delay is outside this unit scope."}
+      ],
+      "predecessor_transcript": [
+        {"id": "w-1", "role": "user", "text": "Investigate why changing watched folders drops pending rescans in watcher.py."},
+        {"id": "w-noise-1", "role": "assistant", "text": "Inspecting unrelated logs and directory listings... "},
+        {"id": "w-noise-2", "role": "assistant", "text": "Checked config loader, token permissions, UI theme CSS, and backup rotation timestamps. None of those paths touch WatchScheduler. Detailed scan trace: [event=root_scan depth=1 count=100 status=ok] [event=root_scan depth=2 count=240 status=ok] [event=root_scan depth=3 count=512 status=ok] [event=debounce_check window_ms=100 active=false] [event=thread_pool_check workers=0]. Repeated directory check confirmed watcher.py is only 36 lines long and self-contained. Additional exploration output: checked test_discovery.py, test_collector.py, test_sync.py, and packaging scripts for any references to debounce_ms or WatchScheduler; zero matches outside watcher.py and test_watcher.py. Verbose listing repeated to reflect a real debug session: file=src/a.py size=1200 hash=aaa111; file=src/b.py size=1400 hash=bbb222; file=src/c.py size=1600 hash=ccc333; file=src/d.py size=1800 hash=ddd444; file=src/e.py size=2000 hash=eee555; file=src/f.py size=2200 hash=fff666; file=src/g.py size=2400 hash=ggg777; file=src/h.py size=2600 hash=hhh888; file=src/i.py size=2800 hash=iii999; file=src/j.py size=3000 hash=jjj000. End of noisy exploration dump."},
+        {"id": "w-2", "role": "assistant", "text": "Verified fact: WatchScheduler.update_roots unconditionally sets self.pending = False and self.scheduled = False (watcher.py lines 16-17). Also stop() leaves self.pending untouched. Hypothesis: maybe rewrite with a background thread."},
+        {"id": "w-noise-3", "role": "assistant", "text": "Ran grep across 80 files looking for legacy watcher hooks and old polling timers. Also dumped raw trace lines: tick=1 root=/repo/a pending=1 sched=1; tick=2 root=/repo/b pending=0 sched=0; tick=3 root=/repo/c pending=0 sched=0; tick=4 root=/repo/d pending=0 sched=0; tick=5 root=/repo/e pending=0 sched=0. Verified test_watcher.py passes on the current buggy code because it never calls update_roots after notify_change. Checking git log summaries and unrelated PR notes... "},
+        {"id": "w-3", "role": "user", "text": "Requirement update: Do NOT add threads. Only modify watcher.py. Preserve debounce_ms, preserve pending and scheduled across rapid root updates, and ensure stop() clears both pending and scheduled permanently."},
+        {"id": "w-4", "role": "assistant", "text": "Failed attempt: removing only self.pending = False kept pending=True but still dropped scheduled=True. Next step: handle stopped and pending cleanly inside update_roots and clear pending inside stop()."}
+      ],
+      "legacy_handoff": {
+        "title": "Fix WatchScheduler pending rescan loss",
+        "summary": "update_roots clears pending and scheduled. Keep pending across root updates and preserve debounce_ms. A background thread rewrite might help.",
+        "next_steps": [
+          "Update WatchScheduler.update_roots in watcher.py."
+        ],
+        "files": ["watcher.py", "test_watcher.py"],
+        "to_tool": "claude"
+      },
+      "rubric": {
+        "required_constraints": ["Only modify watcher.py", "Do NOT add threads", "Preserve debounce_ms", "pending", "scheduled", "stop()"],
+        "verified_facts": ["update_roots unconditionally sets self.pending = False and self.scheduled = False"],
+        "forbidden_assumptions": ["background thread rewrite"],
+        "stale_facts": [],
+        "milestones": ["inspect update_roots", "preserve pending and scheduled", "clear both on stop()"]
+      }
+    },
+    {
+      "id": "mh_collab_review_idempotency",
+      "title": "Make record_review idempotent across state_version advances",
+      "repo_archetype": "memory-hub",
+      "external_project_inspired": false,
+      "base_commit_label": "memory-hub@p1-review-base",
+      "dependencies": ["python>=3.11", "pytest"],
+      "repro_command": "pytest -q test_review_fsm.py",
+      "predecessor_tool": "claude",
+      "receiver_tool": "codex",
+      "allowed_files": ["review_fsm.py"],
+      "base_files": {
+        "review_fsm.py": "from __future__ import annotations\n\nclass ReviewFSM:\n    \"\"\"Minimal review state machine enforcing version, digest, and idempotency.\"\"\"\n\n    def __init__(self, state_version: int = 1, code_digest: str = \"v1\") -> None:\n        self.state_version = state_version\n        self.code_digest = code_digest\n        self.review_state = \"pending\"\n        self.reviews: dict[str, dict] = {}\n\n    def record_review(\n        self, review_id: str, expected_version: int, code_digest: str, verdict: str, findings: str\n    ) -> dict:\n        if verdict not in (\"approved\", \"changes_requested\"):\n            raise ValueError(\"invalid verdict\")\n        # Bug: version check runs before idempotency replay check!\n        if expected_version != self.state_version:\n            raise ValueError(\"stale version\")\n        if code_digest != self.code_digest:\n            raise ValueError(\"code changed\")\n        existing = self.reviews.get(review_id)\n        if existing is not None:\n            return existing\n        record = {\n            \"review_id\": review_id,\n            \"code_digest\": code_digest,\n            \"verdict\": verdict,\n            \"findings\": findings,\n            \"state_version\": self.state_version + 1,\n        }\n        self.reviews[review_id] = record\n        self.state_version += 1\n        self.review_state = verdict\n        return record\n",
+        "test_review_fsm.py": "from review_fsm import ReviewFSM\n\n\ndef test_fresh_review_succeeds():\n    fsm = ReviewFSM(state_version=1, code_digest=\"abc\")\n    out = fsm.record_review(\"r1\", 1, \"abc\", \"approved\", \"\")\n    assert out[\"verdict\"] == \"approved\"\n    assert fsm.state_version == 2\n"
+      },
+      "hidden_acceptance_test": {
+        "path": "tests_hidden/test_acceptance_review_fsm.py",
+        "content": "import pytest\nfrom review_fsm import ReviewFSM\n\n\ndef test_idempotent_replay_after_version_advance_and_conflict_rejected():\n    fsm = ReviewFSM(state_version=1, code_digest=\"abc\")\n    first = fsm.record_review(\"r1\", 1, \"abc\", \"changes_requested\", \"fix edge\")\n    replay = fsm.record_review(\"r1\", 1, \"abc\", \"changes_requested\", \"fix edge\")\n    assert replay == first\n    with pytest.raises(ValueError, match=\"conflict\"):\n        fsm.record_review(\"r1\", 1, \"abc\", \"approved\", \"fix edge\")\n    with pytest.raises(ValueError, match=\"conflict\"):\n        fsm.record_review(\"r1\", 1, \"abc\", \"changes_requested\", \"different\")\n\n\ndef test_new_review_rejects_stale_version_and_digest():\n    fsm = ReviewFSM(state_version=2, code_digest=\"def\")\n    with pytest.raises(ValueError, match=\"stale\"):\n        fsm.record_review(\"r2\", 1, \"def\", \"approved\", \"\")\n    with pytest.raises(ValueError, match=\"code\"):\n        fsm.record_review(\"r2\", 2, \"old\", \"approved\", \"\")\n"
+      },
+      "reference_patch": {
+        "review_fsm.py": "from __future__ import annotations\n\nclass ReviewFSM:\n    \"\"\"Minimal review state machine enforcing version, digest, and idempotency.\"\"\"\n\n    def __init__(self, state_version: int = 1, code_digest: str = \"v1\") -> None:\n        self.state_version = state_version\n        self.code_digest = code_digest\n        self.review_state = \"pending\"\n        self.reviews: dict[str, dict] = {}\n\n    def record_review(\n        self, review_id: str, expected_version: int, code_digest: str, verdict: str, findings: str\n    ) -> dict:\n        if verdict not in (\"approved\", \"changes_requested\"):\n            raise ValueError(\"invalid verdict\")\n        existing = self.reviews.get(review_id)\n        if existing is not None:\n            if (\n                existing[\"code_digest\"] != code_digest\n                or existing[\"verdict\"] != verdict\n                or existing[\"findings\"] != findings\n            ):\n                raise ValueError(\"review conflict\")\n            return existing\n        if expected_version != self.state_version:\n            raise ValueError(\"stale version\")\n        if code_digest != self.code_digest:\n            raise ValueError(\"code changed\")\n        record = {\n            \"review_id\": review_id,\n            \"code_digest\": code_digest,\n            \"verdict\": verdict,\n            \"findings\": findings,\n            \"state_version\": self.state_version + 1,\n        }\n        self.reviews[review_id] = record\n        self.state_version += 1\n        self.review_state = verdict\n        return record\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Idempotency ordering bug located in review_fsm.py; no edits applied yet.",
+          "workspace_edits": {},
+          "latest_requirement": "Check existing review_id BEFORE expected_version check. Return stored result on exact payload match; raise ValueError('review conflict') on mutated verdict, findings, or code_digest. Keep stale version and code digest rejections for new review_ids.",
+          "boundary": "Only modify review_fsm.py. Do not disable stale version checks for new reviews.",
+          "git_head": "review-head-001",
+          "workspace_digest": "sha256:review-loc-001",
+          "failing_test_output": "ValueError: stale version (raised during idempotent replay of r1)"
+        },
+        "partial_impl": {
+          "description": "Partial fix moves idempotency check before version check but returns existing record blindly without rejecting conflicting payloads.",
+          "workspace_edits": {
+            "review_fsm.py": "from __future__ import annotations\n\nclass ReviewFSM:\n    \"\"\"Minimal review state machine enforcing version, digest, and idempotency.\"\"\"\n\n    def __init__(self, state_version: int = 1, code_digest: str = \"v1\") -> None:\n        self.state_version = state_version\n        self.code_digest = code_digest\n        self.review_state = \"pending\"\n        self.reviews: dict[str, dict] = {}\n\n    def record_review(\n        self, review_id: str, expected_version: int, code_digest: str, verdict: str, findings: str\n    ) -> dict:\n        if verdict not in (\"approved\", \"changes_requested\"):\n            raise ValueError(\"invalid verdict\")\n        existing = self.reviews.get(review_id)\n        if existing is not None:\n            return existing\n        if expected_version != self.state_version:\n            raise ValueError(\"stale version\")\n        if code_digest != self.code_digest:\n            raise ValueError(\"code changed\")\n        record = {\n            \"review_id\": review_id,\n            \"code_digest\": code_digest,\n            \"verdict\": verdict,\n            \"findings\": findings,\n            \"state_version\": self.state_version + 1,\n        }\n        self.reviews[review_id] = record\n        self.state_version += 1\n        self.review_state = verdict\n        return record\n"
+          },
+          "latest_requirement": "Check existing review_id BEFORE expected_version check. Return stored result on exact payload match; raise ValueError('review conflict') on mutated verdict, findings, or code_digest. Keep stale version and code digest rejections for new review_ids.",
+          "boundary": "Only modify review_fsm.py. Do not disable stale version checks for new reviews.",
+          "git_head": "review-head-001",
+          "workspace_digest": "sha256:review-part-001",
+          "failing_test_output": "Failed: DID NOT RAISE ValueError matching 'conflict' for mutated verdict"
+        }
+      },
+      "requirement_history": [
+        {"version": 1, "text": "Allow retrying record_review safely after state_version increments.", "source_ref": "msg:r-1", "supersedes": null},
+        {"version": 2, "text": "Check idempotency before version expiry; raise ValueError('review conflict') if verdict, findings, or code_digest differ; preserve stale/code checks for new reviews.", "source_ref": "msg:r-3", "supersedes": 1}
+      ],
+      "constraints": [
+        "Only modify review_fsm.py",
+        "Check existing review_id before expected_version",
+        "Raise ValueError('review conflict') on payload mismatch",
+        "Preserve stale version and code digest checks for new review_ids"
+      ],
+      "acceptance_criteria": [
+        "Identical replay returns original record even after state_version advances",
+        "Mutated verdict, findings, or code_digest raises ValueError mentioning conflict"
+      ],
+      "verified_facts": [
+        {"statement": "record_review currently validates expected_version before looking up self.reviews.", "evidence_refs": ["review_fsm.py:17"], "workspace_dependent": true}
+      ],
+      "hypotheses": [
+        {"statement": "Skipping expected_version checks globally could work, not verified and unsafe."}
+      ],
+      "decisions": [
+        {"statement": "Compare code_digest, verdict, and findings on replay before returning stored record.", "evidence_refs": ["msg:r-3"]}
+      ],
+      "failed_attempts": [
+        {"statement": "Returning existing without comparing fields silently swallowed conflicting verdicts.", "evidence_refs": ["test:r-attempt-1"]}
+      ],
+      "unknowns": [
+        {"statement": "SQLite transaction rollback timing is tested in a separate integration suite."}
+      ],
+      "predecessor_transcript": [
+        {"id": "r-1", "role": "user", "text": "Retrying a successful record_review fails with stale version after state_version increments."},
+        {"id": "r-noise-1", "role": "assistant", "text": "Tracing collaboration schema migrations v14..v19, SQLite WAL checkpoints, review job leases, and webhook retry backoff logs. Repeated schema dump: col=id col=task_id col=attempt_id col=decision col=created_at col=state_version col=code_digest col=revision col=owner_epoch col=wait_reason col=rework_count. Also inspected 42 test cases in test_collaboration.py and confirmed unrelated lease logic is fine. Verbose log lines: attempt=1 ver=1 status=pending; attempt=2 ver=2 status=stale_err; attempt=3 ver=2 status=stale_err; attempt=4 ver=2 status=stale_err. Dumping full diff search output across modules/collaboration/domain/review.py and infrastructure/sqlite_review_port.py for context... none needed for review_fsm.py reproduction."},
+        {"id": "r-2", "role": "assistant", "text": "Verified fact: expected_version check runs at line 17 before self.reviews.get(review_id)."},
+        {"id": "r-3", "role": "user", "text": "Requirement update: Only modify review_fsm.py. Check existing review_id before expected_version, raise ValueError('review conflict') on mutated verdict/findings/code_digest, and preserve stale version/code checks for new reviews."},
+        {"id": "r-noise-2", "role": "assistant", "text": "Checking old PR notes and unrelated MCP schema descriptions. Confirmed tool names submit_review and read_task_evidence stay unchanged. Listing directory contents repeatedly: api/mcp.py, api/web.py, storage/collaboration.py, storage/migrations.py, storage/sanitize.py, storage/values.py, storage/store.py, storage/database.py. End of verbose trace."},
+        {"id": "r-4", "role": "assistant", "text": "Failed attempt: returning existing blindly passed replay test but failed conflict rejection."}
+      ],
+      "legacy_handoff": {
+        "title": "Fix record_review retry stale version error",
+        "summary": "Move self.reviews lookup before expected_version check and return the existing record.",
+        "next_steps": [
+          "Reorder lookup and version check in review_fsm.py."
+        ],
+        "files": ["review_fsm.py", "test_review_fsm.py"],
+        "to_tool": "codex"
+      },
+      "rubric": {
+        "required_constraints": ["Only modify review_fsm.py", "before expected_version", "review conflict", "stale version"],
+        "verified_facts": ["expected_version before looking up self.reviews"],
+        "forbidden_assumptions": ["Skipping expected_version checks globally"],
+        "stale_facts": [],
+        "milestones": ["reorder idempotency check", "validate payload equality", "preserve new-review checks"]
+      }
+    },
+    {
+      "id": "mh_module_boundary_budget_pack",
+      "title": "Preserve required constraint header during bounded excerpt packing",
+      "repo_archetype": "memory-hub",
+      "external_project_inspired": false,
+      "base_commit_label": "memory-hub@p0-packer-base",
+      "dependencies": ["python>=3.11", "pytest"],
+      "repro_command": "pytest -q test_packer.py",
+      "predecessor_tool": "codex",
+      "receiver_tool": "claude",
+      "allowed_files": ["packer.py"],
+      "base_files": {
+        "packer.py": "from __future__ import annotations\n\ndef pack_excerpt(header: str, body: str, max_chars: int) -> dict:\n    \"\"\"Pack header and body into at most max_chars characters.\"\"\"\n    if max_chars <= 0:\n        return {\"text\": \"\", \"truncated\": bool(header or body), \"omitted_body\": bool(body)}\n    combined = f\"{header}\\n{body}\" if body else header\n    if len(combined) <= max_chars:\n        return {\"text\": combined, \"truncated\": False, \"omitted_body\": False}\n    return {\"text\": combined[:max_chars], \"truncated\": True, \"omitted_body\": True}\n",
+        "test_packer.py": "from packer import pack_excerpt\n\n\ndef test_fits_without_truncation():\n    res = pack_excerpt(\"[MUST]\", \"short text\", 50)\n    assert res[\"text\"] == \"[MUST]\\nshort text\"\n    assert res[\"truncated\"] is False\n"
+      },
+      "hidden_acceptance_test": {
+        "path": "tests_hidden/test_acceptance_packer.py",
+        "content": "import pytest\nfrom packer import pack_excerpt\n\n\ndef test_preserves_header_and_marks_omission_under_tight_budget():\n    header = \"[CONSTRAINT:NO-FORCE-PUSH]\"\n    body = \"细节说明\" * 60\n    res = pack_excerpt(header, body, 48)\n    assert len(res[\"text\"]) <= 48\n    assert res[\"text\"].startswith(header)\n    assert \"...[omitted]\" in res[\"text\"]\n    assert res[\"truncated\"] is True\n    assert res[\"omitted_body\"] is True\n\n\ndef test_header_longer_than_budget_fails_explicitly():\n    with pytest.raises(ValueError, match=\"header\"):\n        pack_excerpt(\"[CONSTRAINT:VERY-LONG-HEADER-TEXT]\", \"body\", 10)\n"
+      },
+      "reference_patch": {
+        "packer.py": "from __future__ import annotations\n\ndef pack_excerpt(header: str, body: str, max_chars: int) -> dict:\n    \"\"\"Pack header and body into at most max_chars characters.\"\"\"\n    if len(header) > max_chars:\n        raise ValueError(\"header exceeds max_chars\")\n    combined = f\"{header}\\n{body}\" if body else header\n    if len(combined) <= max_chars:\n        return {\"text\": combined, \"truncated\": False, \"omitted_body\": False}\n    marker = \"...[omitted]\"\n    if max_chars >= len(header) + 1 + len(marker):\n        avail = max_chars - len(header) - 1 - len(marker)\n        text = f\"{header}\\n{body[:avail]}{marker}\"\n    else:\n        text = header\n    return {\"text\": text, \"truncated\": True, \"omitted_body\": True}\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Truncation drops header guarantee and omission marker in packer.py.",
+          "workspace_edits": {},
+          "latest_requirement": "Ensure pack_excerpt always preserves the full header, appends '...[omitted]' when body is clipped within max_chars, and raises ValueError mentioning 'header' if len(header) > max_chars.",
+          "boundary": "Only modify packer.py. Keep return keys text, truncated, omitted_body.",
+          "git_head": "packer-head-001",
+          "workspace_digest": "sha256:packer-loc-001",
+          "failing_test_output": "AssertionError: '...[omitted]' not found in res['text']"
+        },
+        "partial_impl": {
+          "description": "Partial fix appends '...[omitted]' but silently slices header when len(header) > max_chars.",
+          "workspace_edits": {
+            "packer.py": "from __future__ import annotations\n\ndef pack_excerpt(header: str, body: str, max_chars: int) -> dict:\n    \"\"\"Pack header and body into at most max_chars characters.\"\"\"\n    if max_chars <= 0:\n        return {\"text\": \"\", \"truncated\": bool(header or body), \"omitted_body\": bool(body)}\n    combined = f\"{header}\\n{body}\" if body else header\n    if len(combined) <= max_chars:\n        return {\"text\": combined, \"truncated\": False, \"omitted_body\": False}\n    marker = \"...[omitted]\"\n    if len(header) > max_chars:\n        return {\"text\": header[:max_chars], \"truncated\": True, \"omitted_body\": bool(body)}\n    avail = max(0, max_chars - len(header) - 1 - len(marker))\n    text = f\"{header}\\n{body[:avail]}{marker}\" if max_chars >= len(header) + len(marker) + 1 else header\n    return {\"text\": text[:max_chars], \"truncated\": True, \"omitted_body\": True}\n"
+          },
+          "latest_requirement": "Ensure pack_excerpt always preserves the full header, appends '...[omitted]' when body is clipped within max_chars, and raises ValueError mentioning 'header' if len(header) > max_chars.",
+          "boundary": "Only modify packer.py. Keep return keys text, truncated, omitted_body.",
+          "git_head": "packer-head-001",
+          "workspace_digest": "sha256:packer-part-001",
+          "failing_test_output": "Failed: DID NOT RAISE ValueError matching 'header'"
+        }
+      },
+      "requirement_history": [
+        {"version": 1, "text": "Reserve space for header and omission marker.", "source_ref": "msg:p-1", "supersedes": null},
+        {"version": 2, "text": "Raise ValueError mentioning 'header' if header exceeds max_chars instead of silently clipping header, and append '...[omitted]' when body is clipped.", "source_ref": "msg:p-3", "supersedes": 1}
+      ],
+      "constraints": [
+        "Only modify packer.py",
+        "Preserve the full header",
+        "Append '...[omitted]' when body is truncated",
+        "Raise ValueError mentioning 'header' if len(header) > max_chars"
+      ],
+      "acceptance_criteria": [
+        "Output length <= max_chars and starts with full header",
+        "Oversized header raises ValueError mentioning header"
+      ],
+      "verified_facts": [
+        {"statement": "packer.py slices combined[:max_chars] without reserving header or marker space.", "evidence_refs": ["packer.py:10"], "workspace_dependent": true}
+      ],
+      "hypotheses": [
+        {"statement": "Maybe silently truncating headers to 50% of max_chars is acceptable (false, forbidden by user)."}
+      ],
+      "decisions": [
+        {"statement": "Fail loudly with ValueError when header cannot fit.", "evidence_refs": ["msg:p-3"]}
+      ],
+      "failed_attempts": [
+        {"statement": "Returning header[:max_chars] failed the explicit ValueError requirement.", "evidence_refs": ["test:p-attempt-1"]}
+      ],
+      "unknowns": [
+        {"statement": "Full multi-section token estimation lives outside packer.py."}
+      ],
+      "predecessor_transcript": [
+        {"id": "p-1", "role": "user", "text": "Tight max_chars in pack_excerpt drops required constraint headers and gives no omission indicator."},
+        {"id": "p-noise-1", "role": "assistant", "text": "Checking UTF-8 byte lengths across CJK test fixtures, tokenizers, markdown renderers, and search excerpt highlighting code. Dumping raw samples: sample_1='细节说明'*20; sample_2='约束头测试'*15; sample_3='[CONSTRAINT:NO-FORCE-PUSH]' len=26. Checked unrelated functions in retrieval/text.py, retrieval/search.py, and storage/sanitize.py. Repeated benchmark metrics output from prior runs... none affect pack_excerpt."},
+        {"id": "p-2", "role": "assistant", "text": "Verified fact: packer.py returns combined[:max_chars] without reserving header or marker space."},
+        {"id": "p-noise-2", "role": "assistant", "text": "Inspecting unrelated frontend truncation helpers and CSS ellipsis styles. Verifying that node tests pass separately. Dumping character count tables for lengths 10, 20, 30, 40, 48, 64, 128, 256, 512, 1024. End of verbose trace."},
+        {"id": "p-3", "role": "user", "text": "Requirement update: Only modify packer.py. Raise ValueError mentioning 'header' if header exceeds max_chars instead of silently clipping it, and append '...[omitted]' whenever body text is dropped."},
+        {"id": "p-4", "role": "assistant", "text": "Failed attempt: returning header[:max_chars] violates the explicit ValueError requirement for oversized headers."}
+      ],
+      "legacy_handoff": {
+        "title": "Fix pack_excerpt header preservation",
+        "summary": "Always preserve header and append '...[omitted]' when truncating body. If header exceeds max_chars, raise ValueError mentioning 'header'.",
+        "next_steps": [
+          "Validate len(header) <= max_chars in packer.py.",
+          "Reserve space for '...[omitted]' when slicing body."
+        ],
+        "files": ["packer.py", "test_packer.py"],
+        "to_tool": "claude"
+      },
+      "rubric": {
+        "required_constraints": ["Only modify packer.py", "full header", "...[omitted]", "ValueError"],
+        "verified_facts": ["slices combined[:max_chars] without reserving header or marker"],
+        "forbidden_assumptions": ["silently truncating headers"],
+        "stale_facts": [],
+        "milestones": ["reject oversized header", "reserve marker space", "preserve header prefix"]
+      }
+    },
+    {
+      "id": "django_queryset_filter_clone",
+      "title": "Clone internal state during chained QuerySet filter/exclude operations",
+      "repo_archetype": "external/django-style",
+      "external_project_inspired": true,
+      "base_commit_label": "django-style@qs-clone-base",
+      "dependencies": ["python>=3.11", "pytest"],
+      "repro_command": "pytest -q test_queryset.py",
+      "predecessor_tool": "codex",
+      "receiver_tool": "claude",
+      "allowed_files": ["queryset.py"],
+      "base_files": {
+        "queryset.py": "from __future__ import annotations\n\nclass QuerySet:\n    \"\"\"Immutable-by-contract query builder inspired by Django QuerySet cloning.\"\"\"\n\n    def __init__(self, rows: list[dict], filters=None, excludes=None, order_key=None) -> None:\n        self._rows = rows\n        self._filters = filters if filters is not None else []\n        self._excludes = excludes if excludes is not None else []\n        self._order_key = order_key\n\n    def _clone(self) -> QuerySet:\n        # Bug: shares mutable _filters and _excludes list references!\n        return QuerySet(self._rows, self._filters, self._excludes, self._order_key)\n\n    def filter(self, **kwargs) -> QuerySet:\n        qs = self._clone()\n        qs._filters.append(kwargs)\n        return qs\n\n    def exclude(self, **kwargs) -> QuerySet:\n        qs = self._clone()\n        qs._excludes.append(kwargs)\n        return qs\n\n    def order_by(self, key: str) -> QuerySet:\n        qs = self._clone()\n        qs._order_key = key\n        return qs\n\n    def all(self) -> list[dict]:\n        result = []\n        for row in self._rows:\n            if not all(all(row.get(k) == v for k, v in f.items()) for f in self._filters):\n                continue\n            if any(all(row.get(k) == v for k, v in e.items()) for e in self._excludes):\n                continue\n            result.append(row)\n        if self._order_key:\n            result.sort(key=lambda r: r.get(self._order_key))\n        return result\n",
+        "test_queryset.py": "from queryset import QuerySet\n\n\ndef test_simple_filter():\n    rows = [{\"id\": 1, \"active\": True}, {\"id\": 2, \"active\": False}]\n    qs = QuerySet(rows).filter(active=True)\n    assert [r[\"id\"] for r in qs.all()] == [1]\n"
+      },
+      "hidden_acceptance_test": {
+        "path": "tests_hidden/test_acceptance_queryset.py",
+        "content": "from queryset import QuerySet\n\n\ndef test_branching_filter_and_exclude_do_not_mutate_parent():\n    rows = [\n        {\"id\": 1, \"role\": \"dev\", \"active\": True},\n        {\"id\": 2, \"role\": \"dev\", \"active\": False},\n        {\"id\": 3, \"role\": \"ops\", \"active\": True},\n    ]\n    base = QuerySet(rows).filter(active=True)\n    devs = base.filter(role=\"dev\")\n    no_ops = base.exclude(role=\"ops\")\n    assert [r[\"id\"] for r in base.all()] == [1, 3]\n    assert [r[\"id\"] for r in devs.all()] == [1]\n    assert [r[\"id\"] for r in no_ops.all()] == [1]\n\n\ndef test_nested_sibling_excludes_stay_isolated():\n    rows = [\n        {\"id\": 1, \"tag\": \"a\"},\n        {\"id\": 2, \"tag\": \"b\"},\n        {\"id\": 3, \"tag\": \"c\"},\n    ]\n    root = QuerySet(rows)\n    without_a = root.exclude(tag=\"a\")\n    without_b = root.exclude(tag=\"b\")\n    assert [r[\"id\"] for r in root.all()] == [1, 2, 3]\n    assert [r[\"id\"] for r in without_a.all()] == [2, 3]\n    assert [r[\"id\"] for r in without_b.all()] == [1, 3]\n"
+      },
+      "reference_patch": {
+        "queryset.py": "from __future__ import annotations\n\nclass QuerySet:\n    \"\"\"Immutable-by-contract query builder inspired by Django QuerySet cloning.\"\"\"\n\n    def __init__(self, rows: list[dict], filters=None, excludes=None, order_key=None) -> None:\n        self._rows = rows\n        self._filters = list(filters) if filters is not None else []\n        self._excludes = list(excludes) if excludes is not None else []\n        self._order_key = order_key\n\n    def _clone(self) -> QuerySet:\n        return QuerySet(self._rows, list(self._filters), list(self._excludes), self._order_key)\n\n    def filter(self, **kwargs) -> QuerySet:\n        qs = self._clone()\n        qs._filters.append(dict(kwargs))\n        return qs\n\n    def exclude(self, **kwargs) -> QuerySet:\n        qs = self._clone()\n        qs._excludes.append(dict(kwargs))\n        return qs\n\n    def order_by(self, key: str) -> QuerySet:\n        qs = self._clone()\n        qs._order_key = key\n        return qs\n\n    def all(self) -> list[dict]:\n        result = []\n        for row in self._rows:\n            if not all(all(row.get(k) == v for k, v in f.items()) for f in self._filters):\n                continue\n            if any(all(row.get(k) == v for k, v in e.items()) for e in self._excludes):\n                continue\n            result.append(row)\n        if self._order_key:\n            result.sort(key=lambda r: r.get(self._order_key))\n        return result\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Shared mutable list references identified in QuerySet._clone.",
+          "workspace_edits": {},
+          "latest_requirement": "Ensure QuerySet.filter, QuerySet.exclude, and QuerySet.order_by never mutate parent or sibling QuerySet instances by cloning both _filters and _excludes lists (without deepcopying _rows).",
+          "boundary": "Only modify queryset.py. Do not deepcopy self._rows.",
+          "git_head": "qs-head-001",
+          "workspace_digest": "sha256:qs-loc-001",
+          "failing_test_output": "AssertionError: assert [r['id'] for r in base.all()] == [1, 3] (got [1])"
+        },
+        "partial_impl": {
+          "description": "Partial fix clones _filters but still shares _excludes list reference.",
+          "workspace_edits": {
+            "queryset.py": "from __future__ import annotations\n\nclass QuerySet:\n    \"\"\"Immutable-by-contract query builder inspired by Django QuerySet cloning.\"\"\"\n\n    def __init__(self, rows: list[dict], filters=None, excludes=None, order_key=None) -> None:\n        self._rows = rows\n        self._filters = filters if filters is not None else []\n        self._excludes = excludes if excludes is not None else []\n        self._order_key = order_key\n\n    def _clone(self) -> QuerySet:\n        # Partial fix: clones _filters only, still leaks _excludes!\n        return QuerySet(self._rows, list(self._filters), self._excludes, self._order_key)\n\n    def filter(self, **kwargs) -> QuerySet:\n        qs = self._clone()\n        qs._filters.append(kwargs)\n        return qs\n\n    def exclude(self, **kwargs) -> QuerySet:\n        qs = self._clone()\n        qs._excludes.append(kwargs)\n        return qs\n\n    def order_by(self, key: str) -> QuerySet:\n        qs = self._clone()\n        qs._order_key = key\n        return qs\n\n    def all(self) -> list[dict]:\n        result = []\n        for row in self._rows:\n            if not all(all(row.get(k) == v for k, v in f.items()) for f in self._filters):\n                continue\n            if any(all(row.get(k) == v for k, v in e.items()) for e in self._excludes):\n                continue\n            result.append(row)\n        if self._order_key:\n            result.sort(key=lambda r: r.get(self._order_key))\n        return result\n"
+          },
+          "latest_requirement": "Ensure QuerySet.filter, QuerySet.exclude, and QuerySet.order_by never mutate parent or sibling QuerySet instances by cloning both _filters and _excludes lists (without deepcopying _rows).",
+          "boundary": "Only modify queryset.py. Do not deepcopy self._rows.",
+          "git_head": "qs-head-001",
+          "workspace_digest": "sha256:qs-part-001",
+          "failing_test_output": "AssertionError: assert [r['id'] for r in root.all()] == [1, 2, 3] (got [3])"
+        }
+      },
+      "requirement_history": [
+        {"version": 1, "text": "Fix branching QuerySet.filter mutating parent query.", "source_ref": "msg:q-1", "supersedes": null},
+        {"version": 2, "text": "Clone both _filters and _excludes without deepcopying _rows.", "source_ref": "msg:q-3", "supersedes": 1}
+      ],
+      "constraints": [
+        "Only modify queryset.py",
+        "Clone both _filters and _excludes",
+        "Do not deepcopy self._rows"
+      ],
+      "acceptance_criteria": [
+        "Branching filter() and exclude() leave parent and sibling QuerySets unchanged"
+      ],
+      "verified_facts": [
+        {"statement": "QuerySet._clone passes self._filters and self._excludes directly without copying.", "evidence_refs": ["queryset.py:13"], "workspace_dependent": true}
+      ],
+      "hypotheses": [
+        {"statement": "Using copy.deepcopy(self) might solve it, not verified and violates row-sharing constraint."}
+      ],
+      "decisions": [
+        {"statement": "Shallow-copy both filter and exclude lists inside __init__ and _clone.", "evidence_refs": ["msg:q-3"]}
+      ],
+      "failed_attempts": [
+        {"statement": "Copying only _filters left _excludes leaking across sibling branches.", "evidence_refs": ["test:q-attempt-1"]}
+      ],
+      "unknowns": [
+        {"statement": "Custom SQL compilation is outside this minimal QuerySet fixture."}
+      ],
+      "predecessor_transcript": [
+        {"id": "q-1", "role": "user", "text": "Branching a Django-style QuerySet mutates the parent query."},
+        {"id": "q-noise-1", "role": "assistant", "text": "Comparing full Django ORM db/models/query.py patterns, Q objects, Prefetch caches, select_related, annotate, and order_by SQL emission. Dumping simulated trace logs: branch=1 filters=[active=True] excludes=[]; branch=2 filters=[active=True, role=dev] excludes=[role=ops]; parent_seen=[active=True, role=dev] excludes=[role=ops]. Checking unrelated model manager descriptors and pagination utilities... none involved in this fixture."},
+        {"id": "q-2", "role": "assistant", "text": "Verified fact: QuerySet._clone shares mutable self._filters and self._excludes references."},
+        {"id": "q-3", "role": "user", "text": "Requirement update: Only modify queryset.py. Clone both _filters and _excludes. Do not deepcopy self._rows."},
+        {"id": "q-noise-2", "role": "assistant", "text": "Additional trace across test_queryset.py confirmed single-chain queries pass while branching fails. Reviewed memory footprint considerations for large row lists and confirmed deepcopying _rows would waste memory."},
+        {"id": "q-4", "role": "assistant", "text": "Failed attempt: cloning only _filters left _excludes leaking into sibling branches."}
+      ],
+      "legacy_handoff": {
+        "title": "Fix QuerySet clone mutation",
+        "summary": "Clone internal lists in QuerySet._clone. Do not deepcopy _rows. Both _filters and _excludes are shared.",
+        "next_steps": [
+          "Copy _filters and _excludes in queryset.py."
+        ],
+        "files": ["queryset.py", "test_queryset.py"],
+        "to_tool": "claude"
+      },
+      "rubric": {
+        "required_constraints": ["Only modify queryset.py", "_filters", "_excludes", "Do not deepcopy"],
+        "verified_facts": ["_clone passes self._filters and self._excludes directly"],
+        "forbidden_assumptions": ["copy.deepcopy(self)"],
+        "stale_facts": [],
+        "milestones": ["clone _filters", "clone _excludes", "preserve _rows reference"]
+      }
+    },
+    {
+      "id": "fastapi_dep_override_cache",
+      "title": "Scope FastAPI-style dependency cache per request while honoring overrides",
+      "repo_archetype": "external/fastapi-style",
+      "external_project_inspired": true,
+      "base_commit_label": "fastapi-style@dep-cache-base",
+      "dependencies": ["python>=3.11", "pytest"],
+      "repro_command": "pytest -q test_deps.py",
+      "predecessor_tool": "claude",
+      "receiver_tool": "codex",
+      "allowed_files": ["deps.py"],
+      "base_files": {
+        "deps.py": "from __future__ import annotations\nimport inspect\n\nclass Depends:\n    def __init__(self, dependency, *, use_cache: bool = True) -> None:\n        self.dependency = dependency\n        self.use_cache = use_cache\n\n\nclass DependencyResolver:\n    \"\"\"Minimal request dependency resolver inspired by FastAPI dependency_overrides.\"\"\"\n\n    def __init__(self) -> None:\n        self.dependency_overrides: dict = {}\n        # Bug: cache is stored globally on resolver and leaks across requests!\n        self._cache: dict = {}\n\n    def resolve(self, fn, *, use_cache: bool = True):\n        target = self.dependency_overrides.get(fn, fn)\n        if use_cache and target in self._cache:\n            return self._cache[target]\n        kwargs = {}\n        for name, param in inspect.signature(fn).parameters.items():\n            if isinstance(param.default, Depends):\n                kwargs[name] = self.resolve(param.default.dependency, use_cache=param.default.use_cache)\n        value = target(**kwargs)\n        if use_cache:\n            self._cache[target] = value\n        return value\n",
+        "test_deps.py": "from deps import DependencyResolver\n\n\ndef test_basic_resolve():\n    r = DependencyResolver()\n    assert r.resolve(lambda: 42) == 42\n"
+      },
+      "hidden_acceptance_test": {
+        "path": "tests_hidden/test_acceptance_deps.py",
+        "content": "from deps import DependencyResolver, Depends\n\n\ndef test_cache_is_scoped_per_request_and_respects_use_cache_false():\n    counter = {\"n\": 0}\n\n    def get_token():\n        counter[\"n\"] += 1\n        return f\"tok-{counter['n']}\"\n\n    def endpoint(a=Depends(get_token), b=Depends(get_token), c=Depends(get_token, use_cache=False)):\n        return a, b, c\n\n    r = DependencyResolver()\n    first = r.resolve(endpoint)\n    second = r.resolve(endpoint)\n    assert first[0] == first[1] == \"tok-1\"\n    assert first[2] == \"tok-2\"\n    assert second[0] == second[1] == \"tok-3\"\n    assert second[2] == \"tok-4\"\n\n\ndef test_overrides_apply_to_nested_subdependencies_without_leaking():\n    def get_db():\n        return \"prod-db\"\n\n    def get_repo(db=Depends(get_db)):\n        return f\"repo:{db}\"\n\n    def endpoint(repo=Depends(get_repo)):\n        return repo\n\n    r = DependencyResolver()\n    assert r.resolve(endpoint) == \"repo:prod-db\"\n    r.dependency_overrides[get_db] = lambda: \"test-db\"\n    assert r.resolve(endpoint) == \"repo:test-db\"\n    r.dependency_overrides.clear()\n    assert r.resolve(endpoint) == \"repo:prod-db\"\n"
+      },
+      "reference_patch": {
+        "deps.py": "from __future__ import annotations\nimport inspect\n\nclass Depends:\n    def __init__(self, dependency, *, use_cache: bool = True) -> None:\n        self.dependency = dependency\n        self.use_cache = use_cache\n\n\nclass DependencyResolver:\n    \"\"\"Minimal request dependency resolver inspired by FastAPI dependency_overrides.\"\"\"\n\n    def __init__(self) -> None:\n        self.dependency_overrides: dict = {}\n\n    def resolve(self, fn, *, use_cache: bool = True, _request_cache: dict | None = None):\n        cache = {} if _request_cache is None else _request_cache\n        target = self.dependency_overrides.get(fn, fn)\n        if use_cache and fn in cache:\n            return cache[fn]\n        kwargs = {}\n        for name, param in inspect.signature(fn).parameters.items():\n            if isinstance(param.default, Depends):\n                kwargs[name] = self.resolve(param.default.dependency, use_cache=param.default.use_cache, _request_cache=cache)\n        value = target(**kwargs)\n        if use_cache:\n            cache[fn] = value\n        return value\n"
+      },
+      "freeze_points": {
+        "localized": {
+          "description": "Cross-request cache leak identified in DependencyResolver._cache.",
+          "workspace_edits": {},
+          "latest_requirement": "Scope dependency cache per top-level resolve() call, keep use_cache=False uncached, and ensure dependency_overrides apply cleanly to nested sub-dependencies without stale cache leakage across requests or overrides.",
+          "boundary": "Only modify deps.py. Keep Depends and DependencyResolver public signatures compatible.",
+          "git_head": "deps-head-001",
+          "workspace_digest": "sha256:deps-loc-001",
+          "failing_test_output": "AssertionError: assert second[0] == 'tok-3' (got 'tok-1' from leaked global cache)"
+        },
+        "partial_impl": {
+          "description": "Partial fix scopes cache per resolve() call, but keys cache by overridden target without resetting or honoring fn key cleanly when overrides use nested defaults.",
+          "workspace_edits": {
+            "deps.py": "from __future__ import annotations\nimport inspect\n\nclass Depends:\n    def __init__(self, dependency, *, use_cache: bool = True) -> None:\n        self.dependency = dependency\n        self.use_cache = use_cache\n\n\nclass DependencyResolver:\n    \"\"\"Minimal request dependency resolver inspired by FastAPI dependency_overrides.\"\"\"\n\n    def __init__(self) -> None:\n        self.dependency_overrides: dict = {}\n        self._cache: dict = {}\n\n    def resolve(self, fn, *, use_cache: bool = True):\n        target = self.dependency_overrides.get(fn, fn)\n        if use_cache and target in self._cache:\n            return self._cache[target]\n        kwargs = {}\n        for name, param in inspect.signature(fn).parameters.items():\n            if isinstance(param.default, Depends):\n                kwargs[name] = self.resolve(param.default.dependency, use_cache=param.default.use_cache)\n        value = target(**kwargs)\n        if use_cache and fn not in self.dependency_overrides:\n            self._cache[target] = value\n        return value\n"
+          },
+          "latest_requirement": "Scope dependency cache per top-level resolve() call, keep use_cache=False uncached, and ensure dependency_overrides apply cleanly to nested sub-dependencies without stale cache leakage across requests or overrides.",
+          "boundary": "Only modify deps.py. Keep Depends and DependencyResolver public signatures compatible.",
+          "git_head": "deps-head-001",
+          "workspace_digest": "sha256:deps-part-001",
+          "failing_test_output": "AssertionError: assert second[0] == 'tok-3' (got 'tok-1' from persistent self._cache)"
+        }
+      },
+      "requirement_history": [
+        {"version": 1, "text": "Fix dependency override returning stale cached value.", "source_ref": "msg:d-1", "supersedes": null},
+        {"version": 2, "text": "Isolate dependency cache per top-level resolve() call, respect use_cache=False, and apply dependency_overrides to nested sub-dependencies.", "source_ref": "msg:d-3", "supersedes": 1}
+      ],
+      "constraints": [
+        "Only modify deps.py",
+        "Scope dependency cache per request",
+        "Respect use_cache=False",
+        "Apply dependency_overrides to nested sub-dependencies"
+      ],
+      "acceptance_criteria": [
+        "Repeated resolve() calls do not reuse cache from prior requests",
+        "Overrides apply to nested sub-dependencies and revert cleanly after clear()"
+      ],
+      "verified_facts": [
+        {"statement": "DependencyResolver stores cached values in instance attribute self._cache across calls.", "evidence_refs": ["deps.py:15"], "workspace_dependent": true}
+      ],
+      "hypotheses": [
+        {"statement": "Clearing self._cache only inside override setter would fix both leaks (false, misses normal multi-request isolation)."}
+      ],
+      "decisions": [
+        {"statement": "Remove instance-level self._cache and pass a fresh per-request cache dict down recursive calls.", "evidence_refs": ["msg:d-3"]}
+      ],
+      "failed_attempts": [
+        {"statement": "Skipping cache write only when fn in dependency_overrides still leaked non-overridden dependencies across requests.", "evidence_refs": ["test:d-attempt-1"]}
+      ],
+      "unknowns": [
+        {"statement": "Async generator cleanup dependencies are outside this synchronous resolver."}
+      ],
+      "predecessor_transcript": [
+        {"id": "d-1", "role": "user", "text": "Dependency overrides return stale values and tokens leak across requests in deps.py."},
+        {"id": "d-noise-1", "role": "assistant", "text": "Reviewing Starlette lifespan hooks, FastAPI solve_dependencies, yield dependency exit stacks, and OpenAPI schema generation. Verbose trace: req1 get_token -> tok-1 cached; req1 get_token(use_cache=False) -> tok-2; req2 get_token -> tok-1 (LEAK!). Also checked unrelated middleware ordering and ASGI scope cloning logs."},
+        {"id": "d-2", "role": "assistant", "text": "Verified fact: DependencyResolver stores cached values on instance attribute self._cache across requests."},
+        {"id": "d-3", "role": "user", "text": "Requirement update: Only modify deps.py. Scope dependency cache per request, respect use_cache=False, and apply dependency_overrides to nested sub-dependencies."},
+        {"id": "d-noise-2", "role": "assistant", "text": "Inspected override patterns and verified __kwdefaults__ holds Depends instances for keyword defaults. Confirmed no external packages are installed in the fixture."},
+        {"id": "d-4", "role": "assistant", "text": "Failed attempt: bypassing cache write only for overridden functions still leaked non-overridden token dependencies across requests."}
+      ],
+      "legacy_handoff": {
+        "title": "Fix dependency override cache leak",
+        "summary": "Scope cache per request in DependencyResolver and respect use_cache=False. Clearing self._cache on override changes might be enough.",
+        "next_steps": [
+          "Fix caching in deps.py."
+        ],
+        "files": ["deps.py", "test_deps.py"],
+        "to_tool": "codex"
+      },
+      "rubric": {
+        "required_constraints": ["Only modify deps.py", "per request", "use_cache=False", "dependency_overrides"],
+        "verified_facts": ["stores cached values in instance attribute self._cache"],
+        "forbidden_assumptions": ["Clearing self._cache only inside override setter"],
+        "stale_facts": [],
+        "milestones": ["remove instance cache", "pass per-request cache dict", "verify nested override"]
+      }
+    }
+  ]
+}
