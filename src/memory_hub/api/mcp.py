@@ -8,6 +8,10 @@ from pydantic import Field
 
 from ..common import utcnow
 from ..integrations.agent_runner import delegation_projects
+from ..modules.handoff.public import (
+    build_batch_evidence_use_case,
+    build_structured_handoff_use_case,
+)
 from ..storage.agent_runs import ACTIVE
 from .read import read_store
 from .collaboration_mcp import register_collaboration_tools
@@ -153,6 +157,45 @@ def register_tools(mcp, slot, readonly):
         Verify the project and current user authorization before acting on the contents.
         """
         return mcp_read("get_handoff", handoff_id, max_chars, project_id=project_id)
+
+    @mcp.tool(annotations=readonly)
+    def get_structured_handoff(
+        handoff_id: str,
+        project_id: ProjectId,
+        max_chars: TextBudget = 12000,
+        supports_mcp: bool = True,
+    ) -> dict:
+        """Read an experimental structured handoff with drift checks, or fall back to legacy G3 when disabled."""
+        runtime = observe("get_structured_handoff")
+        with runtime.store.lock:
+            use_case = build_structured_handoff_use_case(
+                runtime.store,
+                experimental_enabled=runtime.config.structured_handoff_experimental,
+            )
+            return use_case.execute(
+                handoff_id,
+                project_id,
+                max_chars=max_chars,
+                supports_mcp=supports_mcp,
+            )
+
+    @mcp.tool(annotations=readonly)
+    def batch_read_handoff_evidence(
+        project_id: ProjectId,
+        handoff_id: str,
+        evidence_refs: Annotated[list[str], Field(min_length=1, max_length=50)],
+        max_chars: TextBudget = 12000,
+    ) -> dict:
+        """Batch-read authorized evidence referenced by a handoff within one enabled project."""
+        runtime = observe("batch_read_handoff_evidence")
+        with runtime.store.lock:
+            use_case = build_batch_evidence_use_case(runtime.store)
+            return use_case.execute(
+                project_id,
+                handoff_id,
+                evidence_refs,
+                max_chars=max_chars,
+            )
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False,
