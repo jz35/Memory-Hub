@@ -1,5 +1,6 @@
 """Public contract for the agents bounded context."""
 
+from .application.capability_matrix import ProjectCapabilityContext, evaluate_project_capabilities
 from .application.parity import collect_adapter_events, compare_event_sequences
 from .application.ports import (
     CaptureAdapter,
@@ -60,6 +61,7 @@ __all__ = [
     "DeviceInstallation",
     "ExecuteAdapter",
     "HandoffAdapter",
+    "ProjectCapabilityContext",
     "ProjectHint",
     "ReadBatch",
     "RecallAdapter",
@@ -72,6 +74,7 @@ __all__ = [
     "checkpoint_to_legacy_dict",
     "collect_adapter_events",
     "compare_event_sequences",
+    "evaluate_project_capabilities",
     "extract_jsonl_record",
     "from_legacy_source",
     "legacy_source_key",
