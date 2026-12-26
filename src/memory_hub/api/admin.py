@@ -1,5 +1,6 @@
 """Authenticated local administration. Each action is one function."""
 
+from dataclasses import replace
 from pathlib import Path
 import sqlite3
 
@@ -96,6 +97,48 @@ def bind_action(slot, browser, sync_status):
             "status": "registered",
             "watch_activation": "watch roots refresh automatically; scans active now",
         }
+
+    def _find_source_index(config, body):
+        tool = body["tool"]
+        target = str(Path(body["path"]).resolve())
+        pid = body.get("project_id")
+        for idx, item in enumerate(config.sources):
+            if item.tool == tool and str(Path(item.path).resolve()) == target and item.project_id == pid:
+                return idx
+        raise ValueError("source not found")
+
+    def source_toggle(runtime, body, _request):
+        enabled = body["enabled"]
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be boolean")
+        config = runtime.config
+        idx = _find_source_index(config, body)
+        updated = replace(config.sources[idx], enabled=enabled)
+        config.sources[idx] = updated
+        config.save()
+        runtime.collector.sources = list(config.sources)
+        if enabled:
+            runtime.collector.scan_requested.set()
+        else:
+            with runtime.store.transaction():
+                runtime.store.collaboration.reconcile_queue()
+        return {"status": "updated", "enabled": enabled}
+
+    def source_revoke(runtime, body, _request):
+        remove = body.get("remove", False)
+        if type(remove) is not bool:
+            raise ValueError("remove must be boolean")
+        config = runtime.config
+        idx = _find_source_index(config, body)
+        if remove:
+            config.sources.pop(idx)
+        else:
+            config.sources[idx] = replace(config.sources[idx], enabled=False)
+        config.save()
+        runtime.collector.sources = list(config.sources)
+        with runtime.store.transaction():
+            runtime.store.collaboration.reconcile_queue()
+        return {"status": "revoked", "removed": remove}
 
     def pause_or_resume(runtime, body, _request):
         kind = body["action"]
@@ -237,6 +280,8 @@ def bind_action(slot, browser, sync_status):
         "discovery_toggle": discovery_toggle,
         "discovery_backfill": discovery_backfill,
         "source_add": source_add,
+        "source_toggle": source_toggle,
+        "source_revoke": source_revoke,
         "pause": pause_or_resume,
         "resume": pause_or_resume,
         "project_archive": archive,

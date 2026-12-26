@@ -17,6 +17,11 @@ from .. import __version__
 from ..ingestion import project_onboarding
 from ..ingestion.custom_sources import enable_agent_source, preview_agent_source
 from ..ingestion.source_preview import preview_sources
+from ..modules.agents.public import (
+    ProjectCapabilityContext,
+    build_default_agent_registry,
+    evaluate_project_capabilities,
+)
 from ..retrieval.web_queries import conversations as conversation_page
 from ..retrieval.web_queries import overview as project_overview
 from ..retrieval.web_queries import project_index, project_state
@@ -135,6 +140,11 @@ def routes(slot, config, sessions, action):
                       'ui_theme': config.ui_theme,
                       'hook_mode': config.hook_mode,
                       'hooks': store.task_memory.hook_status(),
+                      'device_sources': [
+                          {'tool': s.tool, 'path': s.path, 'enabled': s.enabled, 'project_id': s.project_id}
+                          for s in config.sources if s.project_id is None
+                      ],
+                      'unassigned': store.list_unassigned(),
                       'collaboration': {pid: capability(enabled)
                                         for pid, enabled in store.collaboration.enabled_policies().items()},
                       'defaults': {'codex_root': str(config.codex_root),
@@ -143,6 +153,44 @@ def routes(slot, config, sessions, action):
                       'auto': {'roots': config.auto_roots, 'include_history': config.auto_history,
                                'projects': runtime.scout.auto_projects()},
                       'version': __version__}
+            registry = build_default_agent_registry(include_experimental=True)
+            device_by_tool: dict[str, list] = {}
+            for src in config.sources:
+                if src.project_id is None:
+                    device_by_tool.setdefault(src.tool, []).append(src)
+            agent_caps = {}
+            for proj in result['projects']:
+                pid = proj['id']
+                proj_enabled = bool(proj['enabled'])
+                capture_sources: dict[str, dict] = {}
+                for tool, srcs in device_by_tool.items():
+                    capture_sources[tool] = {
+                        'configured': True,
+                        'enabled': any(s.enabled for s in srcs),
+                        'has_messages': False,
+                    }
+                for item in discovery:
+                    if item['project_id'] != pid:
+                        continue
+                    prev = capture_sources.get(item['tool'], {'configured': False, 'enabled': False, 'has_messages': False})
+                    capture_sources[item['tool']] = {
+                        'configured': True,
+                        'enabled': prev['enabled'] or bool(item['enabled']),
+                        'has_messages': prev['has_messages'] or bool(item['has_messages']),
+                    }
+                pol_row = store.collaboration.policy(pid) if proj_enabled else None
+                pol = pol_row['policy'] if (pol_row and pol_row['policy'].get('enabled')) else None
+                ctx = ProjectCapabilityContext(
+                    project_id=pid,
+                    project_enabled=proj_enabled,
+                    capture_sources=capture_sources,
+                    allow_handoff_writes=config.allow_agent_handoff_writes,
+                    collaboration_enabled=pol is not None,
+                    allowed_runners=frozenset(pol.get('allowed_runners', ())) if pol else frozenset(),
+                    reviewer=str(pol.get('reviewer', '')) if pol else '',
+                )
+                agent_caps[pid] = evaluate_project_capabilities(registry, ctx, include_experimental=True)
+            result['agent_capabilities'] = agent_caps
         result['integrations'] = runtime.integration.status()
         return JSONResponse(result)
 
