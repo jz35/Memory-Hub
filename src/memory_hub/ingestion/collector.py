@@ -18,6 +18,7 @@ from .codex_archive import (
 )
 from .custom_sources import open_custom_log
 from .oversized_records import absolute_cwd, read_oversized_line
+from .targeted_scheduler import TargetedScheduler
 from .task_sessions import route, link_source_event
 
 MACOS_RESCAN_SECONDS = 10
@@ -39,12 +40,162 @@ def prefix_hash(path, count, stop=None, *, opener=None):
 
 
 class Collector:
-    def __init__(self, store, sources, record_limit=4 * 1024 * 1024, discovery=None, scout=None):
+    def __init__(
+        self,
+        store,
+        sources,
+        record_limit=4 * 1024 * 1024,
+        discovery=None,
+        scout=None,
+        *,
+        targeted_scheduling: bool = True,
+        scheduler: TargetedScheduler | None = None,
+    ):
         self.store, self.sources, self.record_limit = store, sources, record_limit
         self.discovery, self.scout = discovery, scout
+        self.targeted_scheduling = targeted_scheduling
+        self.scheduler = scheduler or TargetedScheduler()
         self.stop = asyncio.Event()
         self._scan_lock = asyncio.Lock()
         self.scan_requested = asyncio.Event()
+        self._targeted_ready = asyncio.Event()
+
+    def _active_sources(self, snapshot=None):
+        sources = list(self.sources)
+        seen = {(s.tool, str(Path(s.path).resolve())) for s in sources}
+        if self.discovery:
+            for discovered in self.discovery.sources(snapshot):
+                key = (discovered.tool, str(Path(discovered.path).resolve()))
+                if key not in seen:
+                    sources.append(discovered)
+                    seen.add(key)
+        return [s for s in sources if s.enabled]
+
+    def _match_sources_for_path(self, candidate: Path, sources):
+        matched = []
+        for source in sources:
+            try:
+                root = Path(source.path).resolve()
+            except OSError:
+                continue
+            if candidate == root:
+                matched.append((source, root))
+                continue
+            if source.tool == "codex" and candidate.name.endswith(".jsonl.zst"):
+                if logical_jsonl(candidate) == root:
+                    matched.append((source, root))
+                    continue
+            if root.is_dir():
+                try:
+                    if candidate.is_relative_to(root):
+                        matched.append((source, root))
+                except ValueError:
+                    continue
+        return matched
+
+    def enqueue_changed_paths(self, paths, *, priority: str = "live") -> int:
+        """Route watcher paths directly into the bounded TargetedScheduler without directory scans."""
+        sources = self._active_sources()
+        enqueued = 0
+        for raw in paths:
+            raw_path = Path(raw)
+            if not (raw_path.name.endswith(".jsonl.zst") or raw_path.suffix in (".jsonl", ".txt")):
+                continue
+            try:
+                if raw_path.is_symlink():
+                    continue
+                resolved = raw_path.resolve()
+                est_bytes = resolved.stat().st_size if resolved.is_file() else 0
+            except OSError:
+                continue
+            matches = self._match_sources_for_path(resolved, sources)
+            for source, root in matches:
+                logical = (
+                    logical_jsonl(resolved)
+                    if (source.tool == "codex" and resolved.name.endswith(".jsonl.zst"))
+                    else resolved
+                )
+                try:
+                    self.check_boundary(source, resolved)
+                except (ValueError, OSError):
+                    self._diagnostic(
+                        source, resolved, "error", "来源已离开授权目录或授权目录发生变化。",
+                        key=self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root),
+                        code="source_boundary",
+                    )
+                    continue
+                src_key = f"{source.tool}:{root}"
+                if self.scheduler.enqueue(
+                    str(logical),
+                    src_key,
+                    str(root),
+                    priority=priority,
+                    est_bytes=est_bytes,
+                ):
+                    enqueued += 1
+        if enqueued or self.scheduler.has_pending():
+            self._targeted_ready.set()
+        return enqueued
+
+    def sync_targeted(self, max_files: int = 64) -> dict:
+        """Sync only scheduled changed files without enumerating source directories."""
+        if self.stop.is_set():
+            return {"processed": 0, "requeued": 0, "recovered": False, "more": False}
+        processed = 0
+        requeued = 0
+        sources = self._active_sources()
+        batch = self.scheduler.pop_batch(max_items=max_files)
+        for item in batch:
+            if self.stop.is_set():
+                self.scheduler.complete(item.path)
+                break
+            needs_more = False
+            try:
+                path = Path(item.path)
+                matches = [
+                    (src, root)
+                    for src, root in self._match_sources_for_path(path, sources)
+                    if f"{src.tool}:{root}" == item.source_key
+                ]
+                for source, root in matches:
+                    root_key = (
+                        self.key(source, root)
+                        if source.authorized_root
+                        else "configured:" + self.key(source, root)
+                    )
+                    try:
+                        physical, _ = self._physical_log(source, path)
+                        self.check_boundary(source, physical if physical.exists() else path)
+                        needs_more = bool(self._sync(source, path)) or needs_more
+                        processed += 1
+                    except FileNotFoundError:
+                        self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                    except (ValueError, OSError) as exc:
+                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}", key=root_key)
+                    except Exception as exc:
+                        if self.stop.is_set() and isinstance(exc, InterruptedError):
+                            return {"processed": processed, "requeued": requeued, "recovered": False, "more": False}
+                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+            finally:
+                was_requeued = self.scheduler.complete(item.path)
+                if needs_more and not was_requeued:
+                    root_hint = str(Path(item.path).parent)
+                    self.scheduler.enqueue(item.path, item.source_key, root_hint, priority="backfill")
+                    was_requeued = True
+                if was_requeued:
+                    requeued += 1
+
+        overflow_roots = self.scheduler.consume_rescan_roots()
+        recovered = False
+        if overflow_roots and not self.stop.is_set():
+            recovered = True
+            self.scan_once()
+        return {
+            "processed": processed,
+            "requeued": requeued,
+            "recovered": recovered,
+            "more": self.scheduler.has_pending(),
+        }
 
     def scan_once(self):
         more = False
@@ -612,7 +763,7 @@ class Collector:
 
         async def watch(paths):
             try:
-                async for _ in awatch(
+                async for changes in awatch(
                     *paths,
                     # Cancelling awatch sets its stop event. Keep it local to this watcher.
                     debounce=2000,
@@ -621,9 +772,16 @@ class Collector:
                     force_polling=True if on_macos else None,
                     watch_filter=lambda change, path: path.endswith((".jsonl", ".txt", ".jsonl.zst")),
                 ):
-                    changed.set()
+                    if self.targeted_scheduling:
+                        await asyncio.to_thread(self.enqueue_changed_paths, [p for _, p in changes])
+                    else:
+                        changed.set()
             except Exception as exc:
                 self.store.diagnostic("watcher", "error", str(exc))
+                if self.targeted_scheduling:
+                    for root_path in paths:
+                        self.scheduler.mark_root_rescan(root_path)
+                changed.set()
 
         last_scan = asyncio.get_running_loop().time()
         try:
@@ -637,6 +795,14 @@ class Collector:
                     roots = selected
                     watcher = asyncio.create_task(watch(roots)) if roots else None
                     changed.set()
+                if self.targeted_scheduling and self._targeted_ready.is_set():
+                    self._targeted_ready.clear()
+                    async with self._scan_lock:
+                        outcome = await asyncio.to_thread(self.sync_targeted)
+                    if outcome.get("more"):
+                        self._targeted_ready.set()
+                    if outcome.get("recovered"):
+                        last_scan = asyncio.get_running_loop().time()
                 if changed.is_set() or asyncio.get_running_loop().time() - last_scan >= rescan_seconds:
                     changed.clear()
                     await self._scan()

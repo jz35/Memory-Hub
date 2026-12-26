@@ -51,6 +51,7 @@ class HubConfig:
     hook_mode: str = 'auto'
     hook_overview_tokens: int = 500
     hook_prompt_tokens: int = 800
+    targeted_scheduling: bool = True
 
     @property
     def device_id(self):
@@ -117,6 +118,7 @@ class HubConfig:
             hook_mode=hook_mode,
             hook_overview_tokens=_hook_tokens(settings.get("hook_overview_tokens"), "hook_overview_tokens", 500, 150, 2000),
             hook_prompt_tokens=_hook_tokens(settings.get("hook_prompt_tokens"), "hook_prompt_tokens", 800, 150, 4000),
+            targeted_scheduling=settings.get("targeted_scheduling", True) is not False,
         )
 
     def public(self):
@@ -135,6 +137,7 @@ class HubConfig:
             "hook_mode": self.hook_mode,
             "hook_overview_tokens": self.hook_overview_tokens,
             "hook_prompt_tokens": self.hook_prompt_tokens,
+            "targeted_scheduling": self.targeted_scheduling,
         }
 
     def save(self):
