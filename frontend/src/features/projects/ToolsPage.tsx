@@ -6,6 +6,7 @@ import {Icon} from '../../components/Icon';
 import {scanProgress} from '../../components/scanProgress';
 import {SourceDiagnostics} from '../../components/SourceDiagnostics';
 import {AgentSourceImport} from './AgentSourceImport';
+import {CAPABILITY_KEYS, CAPABILITY_LABELS, capabilityReasonText} from './capabilities';
 
 const builtInAgents: BuiltInAgent[] = ['codex', 'cursor', 'claude'];
 const detectionLabels = {
@@ -55,6 +56,7 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
   const hookActivity = (hub.hooks?.activity || []).filter(item => item.project_id === projectId);
   const activeTaskCount = hub.hooks?.active_tasks?.[projectId] || 0;
   const projectCheckpoints = hub.hooks?.latest_checkpoints?.[projectId];
+  const agentCapabilities = hub.agent_capabilities?.[projectId] || [];
   const submit = (event: FormEvent<HTMLFormElement>, tool: string) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -200,6 +202,30 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
     </div>
     <div className="connection-check"><div><h3>{t("连接检查", "Connection check")}</h3><p>{t("配置写入、MCP 可达和 Agent 实际查询是三个不同状态。", "Configuration, MCP availability and agent queries are checked separately.")}</p><small>{hub.last_mcp_call ? `${t('服务实际收到查询：', 'Query received: ')}${date(hub.last_mcp_call.time)} · ${hub.last_mcp_call.method}${t('（不证明特定客户端身份）', ' (client identity not verified)')}` : t("尚未观察到 MCP 工具查询", "No MCP query observed")}</small></div><button className="button" disabled={pending.has("probe")} onClick={() => void operate("probe", async () => {await apiPost('integration', {operation: 'probe'});}, t("MCP 服务连接检查通过；请在实际 Agent 中验证 Recall Skill", "MCP connected. Verify the Recall Skill in your agent."))}>{t("检查 MCP 连接", "Check MCP connection")}</button></div>
     {hub.integrations.filter(item => item.project_id === projectId).map(installationRow)}
+    {agentCapabilities.length > 0 && <div className="settings-block">
+      <h3>{t("Agent 能力状态", "Agent capability status")}</h3>
+      <p>{t("分别展示采集、查询、交接、执行与审查五项能力的实际可用状态与原因。", "Shows effective status and reasons across capture, recall, handoff, execute, and review.")}</p>
+      <div className="capability-grid">
+        {agentCapabilities.map(row => <div className="capability-card" key={row.agent_id}>
+          <div className="inline-actions">
+            <strong>{row.display_name}</strong>
+            {row.experimental && <span className="tool-badge">{t("实验", "Experimental")}</span>}
+          </div>
+          <div className="capability-pills">
+            {CAPABILITY_KEYS.map(key => {
+              const st = row.capabilities[key];
+              const label = t(CAPABILITY_LABELS[key].zh, CAPABILITY_LABELS[key].en);
+              const reasonZh = capabilityReasonText(st.reason, 'zh');
+              const reasonEn = capabilityReasonText(st.reason, 'en');
+              return <span key={key} className={'capability-pill ' + (st.effective ? 'ok' : 'off')}
+                title={t(reasonZh, reasonEn)}>
+                <strong>{label}</strong> · {t(reasonZh, reasonEn)}
+              </span>;
+            })}
+          </div>
+        </div>)}
+      </div>
+    </div>}
     <SourceDiagnostics key={projectId} sources={hub.sources} projects={hub.projects} projectId={projectId}/>
   </section>;
 }
