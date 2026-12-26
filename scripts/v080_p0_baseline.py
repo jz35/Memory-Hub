@@ -199,8 +199,10 @@ def run_ingestion_baseline(
     scale: str = "S",
     seed: int = DEFAULT_SEED,
     append_samples: int = 30,
+    *,
+    targeted: bool = False,
 ) -> dict:
-    """Measure unmodified v0.7.3 Collector cold import, warm rescan, and single-file append latency."""
+    """Measure Collector cold import, warm rescan, and single-file append latency."""
     corpus_mod = _load_corpus_module()
     root = Path(work_dir).resolve()
     corpus_dir = root / "corpus"
@@ -216,7 +218,7 @@ def run_ingestion_baseline(
             key: hub.create_project(key, [path]) for key, path in manifest["projects"].items()
         }
         sources = [Source(item["tool"], item["path"]) for item in manifest["sources"]]
-        collector = ObservedCollector(hub, sources)
+        collector = ObservedCollector(hub, sources, targeted_scheduling=targeted)
 
         # 1. Cold import
         t0 = time.perf_counter()
@@ -256,7 +258,11 @@ def run_ingestion_baseline(
             corpus_mod.append_probe_message(
                 probe["path"], probe["tool"], probe["session_id"], probe["cwd"], idx, marker
             )
-            collector.scan_once()
+            if targeted:
+                collector.enqueue_changed_paths([probe["path"]])
+                collector.sync_targeted()
+            else:
+                collector.scan_once()
             hits = hub.search_context(probe_pid, marker, limit=5)
             elapsed_ms = (time.perf_counter() - t_append) * 1000.0
             latencies_ms.append(elapsed_ms)
@@ -269,6 +275,7 @@ def run_ingestion_baseline(
     sqlite_mib = round(db_path.stat().st_size / 2**20, 3)
     return {
         "scale": scale,
+        "scheduling_mode": "targeted" if targeted else "legacy",
         "seed": seed,
         "corpus_sha256": manifest["corpus_sha256"],
         "sources": len(manifest["sources"]),
@@ -484,6 +491,7 @@ def main() -> int:
     parser.add_argument("--append-samples", type=int, default=30)
     parser.add_argument("--skip-scale", action="store_true")
     parser.add_argument("--skip-takeover", action="store_true")
+    parser.add_argument("--targeted", action="store_true")
     args = parser.parse_args()
 
     out_root = Path(args.out).resolve()
@@ -501,7 +509,11 @@ def main() -> int:
     ingestion_result = None
     if not args.skip_scale:
         ingestion_result = run_ingestion_baseline(
-            run_dir / "ingestion", scale=args.scale, seed=args.seed, append_samples=args.append_samples
+            run_dir / "ingestion",
+            scale=args.scale,
+            seed=args.seed,
+            append_samples=args.append_samples,
+            targeted=args.targeted,
         )
         if not ingestion_result["exact_count_match"]:
             errors.append({"category": "count_mismatch", "detail": "Cold import message count mismatch"})
@@ -537,6 +549,7 @@ def main() -> int:
         "edge_passed": edge_result["passed"],
         "ingestion": {
             "scale": ingestion_result["scale"],
+            "scheduling_mode": ingestion_result["scheduling_mode"],
             "exact_count_match": ingestion_result["exact_count_match"],
             "cold_seconds": ingestion_result["cold_import"]["seconds"],
             "cold_msgs_per_sec": ingestion_result["cold_import"]["msgs_per_sec"],
