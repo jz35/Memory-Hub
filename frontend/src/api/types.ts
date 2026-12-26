@@ -64,7 +64,23 @@ export type HookStatusSummary = {
   active_tasks: Record<string, number>;
   latest_checkpoints: Record<string, {automatic?: string; semantic?: string}>;
 };
-export type HubState = {collaboration: Record<string, CollaborationCapability>; projects: Project[]; device_names: Record<string, string>; messages: number; sources: SourceDiagnostic[]; discovery: Discovery[]; agent_labels: Record<string, string>; integrations: Installation[]; defaults: {codex_root: string; cursor_root: string; claude_root: string}; auto: {roots: string[]; include_history: boolean; projects: AutoProject[]}; last_mcp_call?: {time: string; method: string}; allow_agent_handoff_writes: boolean; ui_theme: AppearanceTheme; hook_mode?: HookMode; hooks?: HookStatusSummary};
+export type DeviceSource = {tool: string; path: string; enabled: boolean; project_id: string | null};
+export type UnassignedSource = {source_id: string; count: number};
+export type CapabilityKey = 'capture' | 'recall' | 'handoff' | 'execute' | 'review';
+export type CapabilityStateView = {
+  supported: boolean;
+  available: boolean;
+  authorized: boolean;
+  effective: boolean;
+  reason: string;
+};
+export type AgentCapabilityRow = {
+  agent_id: string;
+  display_name: string;
+  experimental: boolean;
+  capabilities: Record<CapabilityKey, CapabilityStateView>;
+};
+export type HubState = {collaboration: Record<string, CollaborationCapability>; projects: Project[]; device_names: Record<string, string>; messages: number; sources: SourceDiagnostic[]; discovery: Discovery[]; agent_labels: Record<string, string>; integrations: Installation[]; defaults: {codex_root: string; cursor_root: string; claude_root: string}; auto: {roots: string[]; include_history: boolean; projects: AutoProject[]}; last_mcp_call?: {time: string; method: string}; allow_agent_handoff_writes: boolean; ui_theme: AppearanceTheme; hook_mode?: HookMode; hooks?: HookStatusSummary; device_sources?: DeviceSource[]; unassigned?: UnassignedSource[]; agent_capabilities?: Record<string, AgentCapabilityRow[]>};
 export type Conversation = {
   id: string;
   archived: boolean;
