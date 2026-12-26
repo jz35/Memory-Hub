@@ -28,7 +28,8 @@ async def check_mcp(config, project_id):
             tools = await session.list_tools()
             expected = {'resolve_project', 'list_projects', 'list_topics',
                         'search_context', 'read_conversation', 'get_topic_context',
-                        'create_handoff', 'list_handoffs', 'get_handoff', 'update_handoff_status',
+                        'create_handoff', 'list_handoffs', 'get_handoff', 'get_structured_handoff',
+                        'batch_read_handoff_evidence', 'update_handoff_status',
                         'start_task', 'revise_task', 'list_tasks', 'get_task', 'wait_task',
                         'read_task_events', 'read_task_evidence', 'submit_review', 'cancel_task',
                         'list_available_agents', 'delegate_subtask', 'list_subtasks', 'get_task_result',

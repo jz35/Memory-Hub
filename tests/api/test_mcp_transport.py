@@ -102,6 +102,8 @@ async def test_official_client_reads_history_and_respects_handoff_settings_over_
                     "create_handoff",
                     "list_handoffs",
                     "get_handoff",
+                    "get_structured_handoff",
+                    "batch_read_handoff_evidence",
                     "update_handoff_status",
                     "list_memory_tasks",
                     "get_task_context",
