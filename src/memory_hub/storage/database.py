@@ -125,6 +125,8 @@ class Database:
                     # The cached identity survives a rollback, but its first
                     # device registration may have been rolled back with it.
                     self._local_device_registered = False
+                    if self.owner is not None:
+                        self.owner.topics._matcher_cache.clear()
                     self.db.execute("ROLLBACK")
                 raise
             finally:
