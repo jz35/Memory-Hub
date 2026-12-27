@@ -52,6 +52,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.lock = make_lock()
         self.depth = 0
+        self.tx_cache = None
         self.after_commit = set()
         self._local_device_id = None
         self._local_device_registered = False
@@ -63,6 +64,11 @@ class Database:
         self.db.create_function("event_time", 2, event_time, deterministic=True)
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.execute("PRAGMA temp_store=MEMORY")
+        self.db.execute("PRAGMA cache_size=-32000")
+        self.db.execute("PRAGMA mmap_size=268435456")
+        self.db.execute("PRAGMA wal_autocheckpoint=10000")
         try:
             migrate(self.db, self.path, SCHEMA)
             # Additive index also applies to existing v6 stores, without a schema-version change.
@@ -98,12 +104,17 @@ class Database:
                 self._sync_store = SyncStore(self.owner)
             return self._sync_store
 
+    def clear_tx_cache(self):
+        if self.tx_cache is not None:
+            self.tx_cache.clear()
+
     @contextmanager
     def transaction(self):
         with self.lock:
             outer = self.depth == 0
             if outer:
                 self.db.execute("BEGIN IMMEDIATE")
+                self.tx_cache = {}
             self.depth += 1
             try:
                 yield
@@ -119,6 +130,7 @@ class Database:
             finally:
                 self.depth -= 1
                 if outer:
+                    self.tx_cache = None
                     callbacks, self.after_commit = self.after_commit, set()
             if outer:
                 for callback in callbacks:

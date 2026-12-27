@@ -14,7 +14,15 @@ _PATTERNS = [
 ]
 
 
+_COMPILED = [(re.compile(pattern), replacement) for pattern, replacement in _PATTERNS]
+_FAST_CHECK = re.compile(
+    r"(?i)BEGIN |sk-|gh[pousr]_|github_pat_|Bearer\s|password|secret|api[_-]?key|access[_-]?token|data:image/|\x00"
+)
+
+
 def sanitize(text: str) -> str:
-    for pattern, replacement in _PATTERNS:
-        text = re.sub(pattern, replacement, text)
+    if _FAST_CHECK.search(text) is None:
+        return text
+    for pattern, replacement in _COMPILED:
+        text = pattern.sub(replacement, text)
     return text.replace("\x00", "")
