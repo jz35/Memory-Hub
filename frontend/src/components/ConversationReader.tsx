@@ -78,13 +78,15 @@ export const MessageBody = memo(function MessageBody({text}: {text: string}) {
 });
 
 export function ConversationReader({
-  messages, renderMessage, scope, fontSize, outlineOpen,
+  messages, renderMessage, scope, fontSize, outlineOpen, loading = false, hasMore = false,
 }: {
   messages: Message[];
   renderMessage: (message: Message, index: number) => ReactNode;
   scope: string;
   fontSize?: number;
   outlineOpen?: boolean;
+  loading?: boolean;
+  hasMore?: boolean;
 }) {
   const [query, search] = useState('');
   const [localOutline] = useState(() => localStorage.getItem('outline') !== 'off');
@@ -150,7 +152,15 @@ export function ConversationReader({
         <div className="reader-sheet">
           {visible.map((message, index) => <section className="reader-group" key={message.id}
             data-question={message.role === 'user' ? index : undefined}>{renderMessage(message, index)}</section>)}
-          {!visible.length && <p className="reader-no-match">{t('当前页没有匹配的对话，可继续读取。','No matching dialogue on this page. Load more messages.')}</p>}
+          {!visible.length && <p className="reader-no-match" role={loading ? 'status' : undefined}>
+            {loading
+              ? t('正在读取对话原文…', 'Loading transcript…')
+              : query
+                ? hasMore
+                  ? t('已加载原文中没有匹配项，可继续读取。', 'No matches in loaded messages. Load more to search further.')
+                  : t('没有匹配的对话内容。', 'No matching dialogue.')
+                : t('这段会话只包含工具调用记录，没有可展示的对话正文。', 'This session only contains tool records and no dialogue text.')}
+          </p>}
         </div>
       </div>
       {outline && !!questions.length && <aside className="outline" aria-label={t('对话目录', 'Outline')}>

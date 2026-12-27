@@ -286,9 +286,15 @@ def routes(slot, config, sessions, action):
     def messages(request):
         p = request.query_params
         runtime = require_runtime(slot)
+        raw_roles = p.get('roles')
+        roles = (
+            tuple(part.strip() for part in raw_roles.split(',') if part.strip())
+            if raw_roles is not None and raw_roles != ''
+            else None
+        )
         with runtime.store.lock:
             result = runtime.store.read_conversation(p['project_id'], p['session_id'],
-                                                      cursor=p.get('cursor'), max_chars=12000)
+                                                      cursor=p.get('cursor'), max_chars=12000, roles=roles)
             result['archived'] = runtime.store.archives.conversation_archived(p['project_id'], p['session_id'])
         return JSONResponse(result)
 

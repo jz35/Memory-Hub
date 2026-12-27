@@ -1049,3 +1049,44 @@ def test_scan_and_diagnostic_pages_with_large_archive(tmp_path):
         assert len(first['sources']) == 25
         assert [row['source_id'] for row in last['sources']] == [f'log-{i:03}' for i in range(25, 30)]
         assert client.get(url + '&limit=500').status_code == 400
+
+
+def test_messages_endpoint_role_filtering_and_tool_only_session(tmp_path):
+    config = HubConfig.initialize(tmp_path / 'hub')
+    with closing(HubStore(config.db_path)) as store:
+        pid = store.create_project('Reader', [str(tmp_path)])
+        other = store.create_project('Other', [])
+        store.add_message(pid, 'chat', 'codex', 'u1', 'user', 'hello', source='fixture', position=0)
+        for i in range(35):
+            store.add_message(pid, 'chat', 'codex', f't{i}', 'tool', 'log ' * 200,
+                              source='fixture', position=1 + i)
+        store.add_message(pid, 'chat', 'codex', 'a1', 'assistant', 'world', source='fixture', position=40)
+        store.add_message(pid, 'tool-only', 'codex', 't0', 'tool', 'only tool', source='fixture', position=0)
+        store.add_message(other, 'foreign', 'codex', 'u0', 'user', 'secret', source='fixture', position=0)
+    with TestClient(create_app(config), base_url=BASE) as client:
+        login(client, config)
+        resp = client.get('/api/ui/messages', params={
+            'project_id': pid, 'session_id': 'codex:chat', 'roles': 'user,assistant',
+        })
+        assert resp.status_code == 200
+        body = resp.json()
+        assert [(m['role'], m['text']) for m in body['items']] == [('user', 'hello'), ('assistant', 'world')]
+        assert body['next_cursor'] is None
+
+        tool_only = client.get('/api/ui/messages', params={
+            'project_id': pid, 'session_id': 'codex:tool-only', 'roles': 'user,assistant',
+        })
+        assert tool_only.status_code == 200
+        assert tool_only.json()['items'] == [] and tool_only.json()['next_cursor'] is None
+        assert tool_only.json()['archived'] is False
+
+        assert client.get('/api/ui/messages', params={
+            'project_id': pid, 'session_id': 'codex:chat', 'roles': 'invalid',
+        }).status_code == 400
+        assert client.get('/api/ui/messages', params={
+            'project_id': pid, 'session_id': 'codex:foreign', 'roles': 'user,assistant',
+        }).status_code == 400
+        assert client.get('/api/ui/messages', params={
+            'project_id': pid, 'session_id': 'codex:chat', 'roles': ' , ',
+        }).status_code == 400
+

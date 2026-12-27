@@ -40,6 +40,8 @@ type Props = {
   messages: Message[];
   cursor: string | null;
   busy: boolean;
+  loadingMessages: boolean;
+  loadingMore: boolean;
   listReady: boolean;
   deviceName: (id: string) => string;
   date: (value: string) => string;
@@ -152,7 +154,7 @@ function ChildSessions({projectId, parentId, snapshot, archiveFilter, archiveVer
 
 export function ConversationPane({chatHost,
   selected, discovery, agentLabels, projectId, query, setQuery, tool, setTool, device, setDevice, topic, setTopic, topics,
-  conversations, nextOffset, session, setSession, messages, cursor, busy, listReady, deviceName, date,
+  conversations, nextOffset, session, setSession, messages, cursor, busy, loadingMessages, loadingMore, listReady, deviceName, date,
   setSection, moreSessions, moreMessages, run, act, linkTopic, setError,
   snapshot, includeSubagents, setIncludeSubagents, archiveFilter, setArchiveFilter, archiveVersion, pinVersion, archiveChanged,
   resume, fontSize, outlineOpen,
@@ -307,7 +309,7 @@ export function ConversationPane({chatHost,
         </div>
       </div>
       <ConversationReader scope={projectId + ":" + session.id} key={session.id} messages={messages}
-        fontSize={fontSize} outlineOpen={outlineOpen}
+        fontSize={fontSize} outlineOpen={outlineOpen} loading={loadingMessages} hasMore={!!cursor}
         renderMessage={(m, index) => <article className={'message ' + m.role} key={`${m.id}:${m.text_offset || 0}:${index}`}>
           {m.role === 'assistant' ? <div className="message-head assistant-head">
             <AgentIcon tool={session.tool} label={sessionToolLabel} size={22}/>
@@ -331,7 +333,7 @@ export function ConversationPane({chatHost,
             <button className="text-button danger" onClick={() => void run(async () => {const preview = await act({action: 'delete_preview', project_id: projectId, message_ids: [m.id]}); if (!window.confirm(`${!sessionCanSync ? t("删除本机 Memory Hub 中的这条原文？", "Delete this message from local Memory Hub?") : t("全局删除此条原文？删除会传播到所有已授权的同步设备，并从各端查询与工具证据中移除。", "Delete this message everywhere? This removes it from search and tool evidence on all authorized sync devices.")}${t('会影响 ', ' Affected: ')}${JSON.stringify(preview.messages)}${t('。原始客户端日志仍保留，旧备份按保留期清理。', '. Original client logs remain. Old backups expire under the retention policy.')}${!sessionCanSync ? '' : t("离线设备恢复同步后才会收到删除。", "Offline devices receive deletions when sync resumes.")}`)) return; await act({action: 'delete', project_id: projectId, message_ids: [m.id], confirm: true}); setSession(null);}, t("删除操作已处理", "Deletion processed"))}>{t("删除原文", "Delete message")}</button>
           </details>
         </article>}/>
-      {cursor && <div className="reader-more"><button className="load-more" disabled={busy} onClick={() => void moreMessages()}>{t("继续读取原文", "Load more messages")}</button></div>}
+      {cursor && <div className="reader-more"><button className="load-more" disabled={busy || loadingMore} aria-busy={loadingMore} onClick={() => void moreMessages()}>{loadingMore ? t("正在读取原文…", "Loading more messages…") : t("继续读取原文", "Load more messages")}</button></div>}
     </> : <div className="reader-empty"><Icon name="chat"/><h2>{t("选择一段对话", "Select a chat")}</h2><p>{t("从左侧打开记录，阅读完整原文。", "Open a chat on the left to read the transcript.")}<br/>{t("每条消息都可以查看来源和复制引用。", "Inspect sources and copy references for each message.")}</p></div>}</div>
     </section>
   </>;

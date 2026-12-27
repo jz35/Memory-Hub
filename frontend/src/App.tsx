@@ -69,10 +69,17 @@ export function App() {
   const [archiveVersion, setArchiveVersion] = useState(0);
   const [pinVersion, setPinVersion] = useState(0);
   const list = useListGeneration();
-  const reader = useGeneration();
+  const readerSession = useGeneration();
+  const readerAppend = useGeneration();
+  const readerScopeRef = useRef('');
+  const loadedPagesRef = useRef(0);
+  const desiredPagesRef = useRef(1);
+  const loadingMoreRef = useRef(false);
   const [session, setSession] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [create, setCreate] = useState(false);
   const [projectPath, setProjectPath] = useState('');
@@ -341,31 +348,76 @@ export function App() {
     return () => {active = false;};
   }, [projectId, selected?.enabled, revision, selected?.content_version]);
   useEffect(() => {
-    reader.bump();
-    setMessages([]); setCursor(null);
-    if (!session) return;
+    const scope = session ? projectId + ':' + session.id : '';
+    const scopeChanged = scope !== readerScopeRef.current;
+    if (scopeChanged) {
+      readerScopeRef.current = scope;
+      readerSession.bump();
+      readerAppend.bump();
+      loadedPagesRef.current = 0;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setMessages([]);
+      setCursor(null);
+    }
+    if (!session) {
+      setLoadingMessages(false);
+      return;
+    }
     let active = true;
-    const scope = projectId + ':' + session.id;
+    const sessionToken = readerSession.token();
+    const pagesKey = 'reader-pages:' + scope;
+    const storedPages = Math.max(1, Math.min(Number(localStorage.getItem(pagesKey)) || 1, 200));
+    if (scopeChanged) {
+      desiredPagesRef.current = storedPages;
+      setLoadingMessages(true);
+    } else {
+      desiredPagesRef.current = Math.max(desiredPagesRef.current, loadedPagesRef.current, storedPages);
+    }
     const load = async () => {
-      const request = (cursor: string) => api<{items: Message[]; next_cursor: string | null; archived: boolean}>(
-        'messages?' + params({project_id: projectId, session_id: session.id, ...(cursor ? {cursor} : {})}));
+      const request = (nextCursor: string) => api<{items: Message[]; next_cursor: string | null; archived: boolean}>(
+        'messages?' + params({
+          project_id: projectId,
+          session_id: session.id,
+          roles: 'user,assistant',
+          ...(nextCursor ? {cursor: nextCursor} : {}),
+        }));
       const result = await request('');
-      const pages = Number(localStorage.getItem('reader-pages:' + scope)) || 1;
-      for (let page = 1; active && page < Math.min(pages, 40) && result.next_cursor; page++) {
+      let pagesLoaded = 1;
+      while (active && readerSession.matches(sessionToken) && pagesLoaded < desiredPagesRef.current && result.next_cursor) {
         const next = await request(result.next_cursor);
         result.items.push(...next.items);
         result.next_cursor = next.next_cursor;
+        pagesLoaded += 1;
       }
-      return result;
+      return {...result, pagesLoaded};
     };
     void load().then(result => {
-      if (active) {
-        setMessages(result.items); setCursor(result.next_cursor);
+      if (active && readerSession.matches(sessionToken)) {
+        readerAppend.bump();
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+        loadedPagesRef.current = result.pagesLoaded;
+        if (!result.next_cursor) {
+          desiredPagesRef.current = result.pagesLoaded;
+          if (result.pagesLoaded < storedPages) localStorage.setItem(pagesKey, String(result.pagesLoaded));
+        } else {
+          desiredPagesRef.current = Math.max(desiredPagesRef.current, result.pagesLoaded);
+          if (result.pagesLoaded > storedPages) localStorage.setItem(pagesKey, String(result.pagesLoaded));
+        }
+        setMessages(result.items);
+        setCursor(result.next_cursor);
+        setLoadingMessages(false);
         setSession(current => current?.id === session.id && current.archived !== result.archived
           ? {...current, archived: result.archived} : current);
       }
-    }).catch(reason => {if (active) setError(reason.message);});
-    return () => {active = false; reader.bump();};
+    }).catch(reason => {
+      if (active && readerSession.matches(sessionToken)) {
+        setLoadingMessages(false);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    });
+    return () => {active = false;};
   }, [session?.id, projectId, selected?.content_version]);
   useEffect(() => {
     if (cursorProject.current !== projectId) {
@@ -410,18 +462,42 @@ export function App() {
     finally {setBusy(false);}
   };
   const moreMessages = async () => {
-    if (!session || !cursor) return;
-    const generation = reader.token();
-    setBusy(true); setError('');
+    if (!session || !cursor || loadingMoreRef.current) return;
+    const sessionToken = readerSession.token();
+    const appendToken = readerAppend.token();
+    const targetProjectId = projectId;
+    const targetSessionId = session.id;
+    const pagesKey = 'reader-pages:' + targetProjectId + ':' + targetSessionId;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setError('');
+    desiredPagesRef.current = Math.max(desiredPagesRef.current, loadedPagesRef.current) + 1;
     try {
-      const result = await api<{items: Message[]; next_cursor: string | null}>('messages?' + params({project_id: projectId, session_id: session.id, cursor}));
-      if (reader.matches(generation)) {
-        const key = 'reader-pages:' + projectId + ':' + session.id;
-        localStorage.setItem(key, String((Number(localStorage.getItem(key)) || 1) + 1));
-        setMessages(items => [...items, ...result.items]); setCursor(result.next_cursor);
+      const result = await api<{items: Message[]; next_cursor: string | null}>('messages?' + params({
+        project_id: targetProjectId,
+        session_id: targetSessionId,
+        roles: 'user,assistant',
+        cursor,
+      }));
+      if (readerSession.matches(sessionToken) && readerAppend.matches(appendToken)) {
+        const nextPages = loadedPagesRef.current + 1;
+        loadedPagesRef.current = nextPages;
+        desiredPagesRef.current = Math.max(desiredPagesRef.current, nextPages);
+        localStorage.setItem(pagesKey, String(nextPages));
+        setMessages(items => [...items, ...result.items]);
+        setCursor(result.next_cursor);
       }
-    } catch (reason) {if (reader.matches(generation)) setError(String(reason));}
-    finally {setBusy(false);}
+    } catch (reason) {
+      if (readerSession.matches(sessionToken) && readerAppend.matches(appendToken)) {
+        desiredPagesRef.current = Math.max(1, loadedPagesRef.current);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    } finally {
+      if (readerSession.matches(sessionToken) && readerAppend.matches(appendToken)) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
   };
   const download = async () => {
     const data = await act({action: 'export', project_id: projectId});
@@ -619,6 +695,7 @@ export function App() {
           archiveVersion={archiveVersion} pinVersion={pinVersion} archiveChanged={refreshConversationList}
           includeSubagents={includeSubagents} setIncludeSubagents={value => {setSession(null); setIncludeSubagents(value);}}
           session={session} setSession={setSession} messages={messages} cursor={cursor} busy={busy}
+          loadingMessages={loadingMessages} loadingMore={loadingMore}
           listReady={list.accepted === list.token()} deviceName={deviceName} date={date} setSection={setSection}
           moreSessions={moreSessions} moreMessages={moreMessages} run={run} act={act} linkTopic={linkTopic} setError={setError}
           resume={() => changeProjectPause(selected)} agentLabels={agentLabels}
