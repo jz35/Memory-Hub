@@ -1,4 +1,5 @@
 import {t} from '../../i18n';
+import {AgentIcon} from '../../components/AgentIcon';
 import {Icon} from '../../components/Icon';
 import {columnFor, labels, type Status, type Task} from './boardModel';
 
@@ -21,7 +22,13 @@ export function TaskCard({task, open, history}: {task: Task; open: (button: HTML
   return <button className="cb-card" data-status={status} onClick={event => open(event.currentTarget)}>
     <span className="cb-kicker"><span>{task.project}</span><span>#{task.id.slice(0,8)}</span></span>
     <strong>{task.goal}</strong>
-    <span className="cb-agents">{task.lead} <Icon name="arrow"/> {task.worker}</span>
+    <span className="cb-agents">
+      <AgentIcon tool={task.lead} label={task.lead} size={14} glyphOnly/>
+      <span>{task.lead}</span>
+      <Icon name="arrow"/>
+      <AgentIcon tool={task.worker} label={task.worker} size={14} glyphOnly/>
+      <span>{task.worker}</span>
+    </span>
     <span className="cb-action">{history && labels[status] + ' · '}{task.action}</span>
     <span className="cb-meta">
       <span>{task.elapsed}</span><span>{task.reworks ? t("返工 ", "Rework ") + task.reworks + (task.limit === null ? '' : '/' + (task.limit ?? 2)) : t("首轮", "First pass")}</span>
