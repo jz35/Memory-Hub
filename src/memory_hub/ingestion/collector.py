@@ -9,6 +9,14 @@ import sys
 
 from watchfiles import awatch
 
+from ..models import Event
+from ..modules.agents.public import (
+    AdapterSource,
+    AntigravityCaptureAdapter,
+    SessionRef,
+    checkpoint_from_legacy_dict,
+    checkpoint_to_legacy_dict,
+)
 from .adapters import CURSOR_PARSER_VERSION, parse_claude_record, parse_cursor_text, parse_custom_record, parse_record
 from .codex_archive import (
     UNCOMPRESSED_LINE_CEILING,
@@ -128,6 +136,11 @@ class Collector:
                 continue
             matches = self._match_sources_for_path(resolved, sources, root_cache)
             for source, root in matches:
+                if source.tool == "antigravity":
+                    if resolved.name not in ("transcript.jsonl", "transcript_full.jsonl"):
+                        continue
+                    if resolved.name == "transcript_full.jsonl" and (resolved.parent / "transcript.jsonl").is_file():
+                        continue
                 logical = (
                     logical_jsonl(resolved)
                     if (source.tool == "codex" and resolved.name.endswith(".jsonl.zst"))
@@ -286,6 +299,13 @@ class Collector:
             return
         if not root.is_dir():
             return
+        if source.tool == "antigravity":
+            adapter = AntigravityCaptureAdapter()
+            for session in adapter.enumerate(AdapterSource(agent_id="antigravity", path=str(root))):
+                if self.stop.is_set():
+                    return
+                yield Path(session.path)
+            return
         for path in root.rglob("*"):
             if self.stop.is_set():
                 return
@@ -344,8 +364,75 @@ class Collector:
                 return archived, True
         return path, False
 
+    def _sync_antigravity(self, source, path, *, cp_cache=None):
+        root = self._resolve_root(source.path)
+        if root.is_file():
+            root = root.parent
+        resolved_str = str(path) if (cp_cache is not None and path.is_absolute() and not source.authorized_root) else str(path.resolve())
+        key = "antigravity:" + resolved_str
+        cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
+        adapter = AntigravityCaptureAdapter()
+        ad_source = AdapterSource(agent_id="antigravity", path=str(root))
+        stat = path.stat()
+        if cp.get("size") == stat.st_size and cp.get("mtime") == stat.st_mtime_ns:
+            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            return False
+        hint = adapter.resolve(ad_source, SessionRef("antigravity", key, str(path), "", str(path)))
+        if hint.confidence == "exact" and source.project_id:
+            if not any(p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()):
+                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                return False
+        # Derive stable conversation ID skipping .system_generated/logs segments.
+        cur = path.parent
+        native_sid = cur.name
+        while cur != root and cur.is_relative_to(root):
+            if cur.name not in (".system_generated", "logs"):
+                native_sid = cur.name
+                break
+            cur = cur.parent
+        session_ref = SessionRef("antigravity", key, str(path), native_sid, str(path), hint=hint)
+        legacy_cp = checkpoint_from_legacy_dict(key, "antigravity", cp) if cp else None
+        batch = adapter.read(ad_source, session_ref, legacy_cp)
+        new_cp = checkpoint_to_legacy_dict(batch.candidate_checkpoint)
+        finished = bool(batch.candidate_checkpoint.cursor.get("finished"))
+        if finished:
+            new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+        with self.store.transaction():
+            route_cache = {}
+            for ev in batch.events:
+                event = Event(
+                    role=ev.role,
+                    text=ev.content,
+                    native_id=ev.native_event_id,
+                    timestamp=ev.timestamp or "",
+                    session_id=ev.native_session_id,
+                    cwd=ev.cwd,
+                    evidence=dict(ev.source_ref),
+                )
+                self._save(
+                    source, path, event, ev.source_order, batch.candidate_checkpoint.generation,
+                    {"session": ev.native_session_id, "cwd": ev.cwd},
+                    resolved_str=resolved_str, route_cache=route_cache,
+                )
+            if batch.diagnostics:
+                self._diagnostic(
+                    source, path, "warning", "已跳过无法解析或未知格式的 Antigravity 日志记录。",
+                    key=f"malformed:{key}", code=batch.diagnostics[0].get("code", "unknown_format"),
+                    skipped_count=len(batch.diagnostics),
+                )
+            self.store.save_checkpoint(key, new_cp)
+            self._diagnostic(
+                source, path,
+                "caught_up" if finished else "backfilling" if batch.has_more else "pending",
+                "" if finished else "waiting for complete records or next batch",
+                key=key,
+            )
+        return batch.has_more
+
     def _sync(self, source, path, *, cp_cache=None):
         self.check_boundary(source, path)
+        if source.tool == "antigravity":
+            return self._sync_antigravity(source, path, cp_cache=cp_cache)
         physical, compressed = self._physical_log(source, path)
         if not physical.is_file():
             raise FileNotFoundError(path)
