@@ -29,7 +29,7 @@ The desktop and protocol references below are primarily in Chinese. For local us
 
 ### Architecture decisions · 架构决策记录
 
-[ADR-0001 Module boundaries / 模块边界](adr/0001-module-boundaries.md) · [ADR-0002 Unified adapter contract / 统一适配器契约](adr/0002-unified-agent-adapter-contract.md) · [ADR-0003 SQLite transaction ownership / 事务所有权](adr/0003-sqlite-transaction-ownership.md)
+[ADR-0001 Module boundaries / 模块边界](adr/0001-module-boundaries.md) · [ADR-0002 Unified adapter contract / 统一适配器契约](adr/0002-unified-agent-adapter-contract.md) · [ADR-0003 SQLite transaction ownership / 事务所有权](adr/0003-sqlite-transaction-ownership.md) · [Declarative JSONL example / 声明式 JSONL 示例](../examples/custom-agent-jsonl.json) · [v0.8.0 acceptance report / v0.8.0 验收报告](releases/release-0.8.0.md)
 
 ### Sync protocol · 同步协议
 
