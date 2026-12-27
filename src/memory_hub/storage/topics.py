@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 from uuid import uuid4
 
 from ..retrieval.labels import meaningful_line
@@ -58,7 +57,16 @@ class Topics:
                 "INSERT INTO topics(id,project_id,name,aliases,state) VALUES(?,?,?,?,?)",
                 (tid, project_id, name, json.dumps(aliases, ensure_ascii=False), state),
             )
-            self._invalidate_matcher(project_id)
+            cached = self._matcher_cache.get(project_id)
+            if cached is not None:
+                data_ver, flat_terms = cached
+                for term in (name, *aliases):
+                    if term:
+                        flat_terms.append((term.lower(), tid))
+                self._matcher_cache[project_id] = (data_ver, flat_terms)
+            tx = self.store.tx_cache
+            if tx is not None:
+                tx.pop("topics_active", None)
             return tid
 
     def list(self, project_id, query="", *, include_candidates=True):
@@ -238,7 +246,7 @@ class Topics:
         with self.store.transaction():
             self._assign(project_id, mid, role=role, text=text, session_id=session_id)
 
-    def _active_topic_matcher(self, project_id):
+    def _active_topic_terms(self, project_id):
         data_ver = self.store.db.execute("PRAGMA data_version").fetchone()[0]
         cached = self._matcher_cache.get(project_id)
         if cached is not None and cached[0] == data_ver:
@@ -248,22 +256,14 @@ class Topics:
             "AND merged_into IS NULL ORDER BY name,id",
             (project_id,),
         ).fetchall()
-        term_to_tids: dict[str, set[str]] = {}
-        entries = []
+        flat_terms: list[tuple[str, str]] = []
         for r in rows:
             tid = r["id"]
-            terms = tuple(a.lower() for a in (r["name"], *json.loads(r["aliases"])) if a)
-            entries.append((tid, terms))
-            for term in terms:
-                term_to_tids.setdefault(term, set()).add(tid)
-        pattern = None
-        if term_to_tids and len(term_to_tids) <= 2000:
-            pattern = re.compile(
-                "|".join(re.escape(t) for t in sorted(term_to_tids, key=len, reverse=True))
-            )
-        matcher = (entries, pattern, term_to_tids)
-        self._matcher_cache[project_id] = (data_ver, matcher)
-        return matcher
+            for term in (r["name"], *json.loads(r["aliases"])):
+                if term:
+                    flat_terms.append((term.lower(), tid))
+        self._matcher_cache[project_id] = (data_ver, flat_terms)
+        return flat_terms
 
     def _assign(self, project_id, mid, *, role=None, text=None, session_id=None):
         seq = None
@@ -278,16 +278,13 @@ class Topics:
         if role == "user" and not title:
             return
         lowered = text.lower()
-        entries, pattern, term_to_tids = self._active_topic_matcher(project_id)
-        if pattern is not None:
-            matched_ids: set[str] = set()
-            for m in pattern.finditer(lowered):
-                matched_ids.update(term_to_tids[m.group(0)])
+        matched_ids: set[str] = set()
+        for term, tid in self._active_topic_terms(project_id):
+            if term in lowered:
+                matched_ids.add(tid)
                 if len(matched_ids) > 1:
                     break
-            matches = list(matched_ids)
-        else:
-            matches = [tid for tid, terms in entries if any(term in lowered for term in terms)]
+        matches = list(matched_ids)
         tx = self.store.tx_cache
         if len(matches) == 1:
             tid = matches[0]
