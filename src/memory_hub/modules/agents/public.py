@@ -34,7 +34,7 @@ from .domain.declarative_jsonl import (
     extract_jsonl_record,
     validate_declarative_jsonl_config,
 )
-from .infrastructure.antigravity_adapter import AntigravityCaptureAdapter
+from .infrastructure.antigravity_adapter import AntigravityCaptureAdapter, lookup_antigravity_summary
 from .infrastructure.declarative_jsonl_adapter import DeclarativeJsonlCaptureAdapter
 from .infrastructure.default_registry import build_default_agent_registry
 from .infrastructure.legacy_compat import (
@@ -78,6 +78,7 @@ __all__ = [
     "extract_jsonl_record",
     "from_legacy_source",
     "legacy_source_key",
+    "lookup_antigravity_summary",
     "resolve_effective_capabilities",
     "stable_event_id",
     "to_legacy_source",

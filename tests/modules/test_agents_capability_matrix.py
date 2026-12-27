@@ -45,9 +45,28 @@ def test_capability_matrix_reflects_sources_policies_and_experimental():
     assert cursor["review"]["effective"] is False and cursor["review"]["reason"] == "unsupported"
 
     ag = rows["antigravity"]
-    assert ag["experimental"] is True
+    assert ag["experimental"] is False
     assert ag["capabilities"]["capture"]["effective"] is False
-    assert ag["capabilities"]["capture"]["reason"] == "experimental"
+    assert ag["capabilities"]["capture"]["reason"] == "source_not_configured"
+    assert ag["capabilities"]["recall"]["effective"] is True
+    assert ag["capabilities"]["handoff"]["effective"] is False
+    assert ag["capabilities"]["handoff"]["reason"] == "handoff_writes_disabled"
+
+
+def test_capability_matrix_experimental_adapter_blocked_by_default():
+    from memory_hub.modules.agents.public import AgentDescriptor, AgentRegistry
+
+    class _ExpAdapter:
+        descriptor = AgentDescriptor("exp-agent", "Exp Agent", experimental=True, supported_capabilities=frozenset({"capture"}))
+
+    reg = AgentRegistry()
+    reg.register_capture(_ExpAdapter())
+    ctx = ProjectCapabilityContext(project_id="p1", project_enabled=True, capture_sources={"exp-agent": {"configured": True, "enabled": True}})
+    exp = _by_id(evaluate_project_capabilities(reg, ctx, include_experimental=True))["exp-agent"]
+    assert exp["experimental"] is True
+    assert exp["capabilities"]["capture"]["effective"] is False
+    assert exp["capabilities"]["capture"]["reason"] == "experimental"
+    assert evaluate_project_capabilities(reg, ctx, include_experimental=False) == []
 
 
 def test_capability_matrix_paused_project_and_disabled_collaboration():
@@ -60,7 +79,7 @@ def test_capability_matrix_paused_project_and_disabled_collaboration():
         collaboration_enabled=False,
     )
     rows = _by_id(evaluate_project_capabilities(reg, ctx, include_experimental=False))
-    assert "antigravity" not in rows
+    assert "antigravity" in rows
     for cap in ("capture", "recall", "handoff", "execute", "review"):
         assert rows["codex"]["capabilities"][cap]["effective"] is False
         assert rows["codex"]["capabilities"][cap]["reason"] == "project_paused"

@@ -1,6 +1,6 @@
 export type CursorCandidate = {path: string; label: string; exists: boolean};
-export const sessionToolLabels: Record<string, string> = {codex: 'Codex', cursor: 'Cursor', claude: 'Claude Code'};
-export type BuiltInAgent = 'codex' | 'cursor' | 'claude';
+export const sessionToolLabels: Record<string, string> = {codex: 'Codex', cursor: 'Cursor', claude: 'Claude Code', antigravity: 'Antigravity'};
+export type BuiltInAgent = 'codex' | 'cursor' | 'claude' | 'antigravity';
 export type AutoOnboardingResult = {project_id: string; sources: {
   tool: BuiltInAgent;
   status: 'enabled' | 'paused' | 'not_found' | 'needs_confirmation' | 'failed';
@@ -80,7 +80,7 @@ export type AgentCapabilityRow = {
   experimental: boolean;
   capabilities: Record<CapabilityKey, CapabilityStateView>;
 };
-export type HubState = {collaboration: Record<string, CollaborationCapability>; projects: Project[]; device_names: Record<string, string>; messages: number; sources: SourceDiagnostic[]; discovery: Discovery[]; agent_labels: Record<string, string>; integrations: Installation[]; defaults: {codex_root: string; cursor_root: string; claude_root: string}; auto: {roots: string[]; include_history: boolean; projects: AutoProject[]}; last_mcp_call?: {time: string; method: string}; allow_agent_handoff_writes: boolean; ui_theme: AppearanceTheme; hook_mode?: HookMode; hooks?: HookStatusSummary; device_sources?: DeviceSource[]; unassigned?: UnassignedSource[]; agent_capabilities?: Record<string, AgentCapabilityRow[]>};
+export type HubState = {collaboration: Record<string, CollaborationCapability>; projects: Project[]; device_names: Record<string, string>; messages: number; sources: SourceDiagnostic[]; discovery: Discovery[]; agent_labels: Record<string, string>; integrations: Installation[]; defaults: {codex_root: string; cursor_root: string; claude_root: string; antigravity_root?: string}; auto: {roots: string[]; include_history: boolean; projects: AutoProject[]}; last_mcp_call?: {time: string; method: string}; allow_agent_handoff_writes: boolean; ui_theme: AppearanceTheme; hook_mode?: HookMode; hooks?: HookStatusSummary; device_sources?: DeviceSource[]; unassigned?: UnassignedSource[]; agent_capabilities?: Record<string, AgentCapabilityRow[]>};
 export type Conversation = {
   id: string;
   archived: boolean;

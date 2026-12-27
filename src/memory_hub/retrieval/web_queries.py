@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from ..models import SESSION_TOOLS
+from ..models import CAPTURE_TOOLS
 from ..storage.archives import CONVERSATION_GROUP, parent_conversation_join
 from ..storage.topics import _VISIBLE_TOPIC
 from .labels import cursor_transcript_candidates, meaningful_line, session_title
@@ -119,7 +119,7 @@ def conversations(store, params, *, page_size=30, prioritize_pins=True):
     offset = int(params.get("offset", "0"))
     if offset < 0 or offset > 1000000 or len(query) > 2000:
         raise ValueError("invalid page or query")
-    if tool and tool not in SESSION_TOOLS and not store.db.execute(
+    if tool and tool not in CAPTURE_TOOLS and not store.db.execute(
         'SELECT 1 FROM custom_agents WHERE id=? AND project_id=?', (tool, pid),
     ).fetchone():
         raise ValueError("unsupported tool")

@@ -134,7 +134,7 @@ def register_tools(mcp, slot, readonly):
         topic_id: str | None = None,
         source_session_id: str | None = None,
     ) -> dict:
-        """Save a local handoff for Codex, Cursor or Claude Code (claude). Resolve the project before writing.
+        """Save a local handoff for Codex, Cursor, Claude Code (claude) or Antigravity (antigravity). Resolve the project before writing.
 
         Separate confirmed facts, pending steps, and uncertainties. The optional source session ID
         and topic must belong to this project. Returns the ID to share with the receiving agent.

@@ -170,14 +170,20 @@ def test_antigravity_v080_full_acceptance(tmp_path):
         batch_b = build_batch_evidence_use_case(store).execute(pid_b, hid_b, [msg_id])
         assert batch_b["items"] == [] and batch_b["missing_refs"] == [msg_id]
 
-        # Capability matrix keeps Antigravity honestly marked experimental.
+        # Capability matrix reflects real non-experimental Antigravity capabilities.
         caps = evaluate_project_capabilities(
             build_default_agent_registry(),
-            ProjectCapabilityContext(project_id=pid_a, project_enabled=True),
+            ProjectCapabilityContext(
+                project_id=pid_a,
+                project_enabled=True,
+                capture_sources={"antigravity": {"configured": True, "enabled": True, "has_messages": True}},
+            ),
         )
         ag_cap = next(row for row in caps if row["agent_id"] == "antigravity")
-        assert ag_cap["experimental"] is True
-        assert ag_cap["capabilities"]["capture"]["reason"] == "experimental"
+        assert ag_cap["experimental"] is False
+        assert ag_cap["capabilities"]["capture"]["effective"] is True
+        assert ag_cap["capabilities"]["recall"]["effective"] is True
+        assert ag_cap["capabilities"]["handoff"]["effective"] is True
 
     # Restart resume: reopen DB and confirm zero duplicates or loss.
     with closing(HubStore(db_path)) as reopened:
@@ -190,3 +196,125 @@ def test_antigravity_v080_full_acceptance(tmp_path):
             fh.write(_jsonl([{"id": "ag-a4", "role": "user", "text": "revokedagunique after pause"}]).encode("utf-8"))
         col2.scan_once()
         assert reopened.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid_a,)).fetchone()[0] == 3
+
+
+def test_antigravity_real_format_summaries_db_truncation_discovery_and_handoff(tmp_path):
+    """Verify real Antigravity step schema, conversation_summaries.db correlation, and full recovery."""
+    import sqlite3
+    from urllib.parse import quote
+    from memory_hub.ingestion.discovery import DiscoveryManager
+
+    ag_home = tmp_path / "antigravity"
+    brain = ag_home / "brain"
+    proj_dir = (tmp_path / "real-repo").resolve()
+    other_dir = (tmp_path / "other-repo").resolve()
+    for d in (brain, proj_dir, other_dir):
+        d.mkdir(parents=True)
+
+    def _to_file_uri(path) -> str:
+        posix = path.as_posix()
+        if len(posix) >= 2 and posix[1] == ":":
+            return "file:///" + quote(posix[0] + ":", safe="") + quote(posix[2:], safe="/")
+        return "file://" + quote(posix, safe="/")
+
+    db_file = ag_home / "conversation_summaries.db"
+    with sqlite3.connect(db_file) as con:
+        con.execute(
+            "CREATE TABLE conversation_summaries ("
+            "conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL, parent_conversation_id TEXT NOT NULL DEFAULT '')"
+        )
+        con.execute(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?)",
+            ("conv-parent", json.dumps([_to_file_uri(proj_dir)]), ""),
+        )
+        # Child subagent inherits workspace from parent conversation.
+        con.execute(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?)",
+            ("conv-child", "[]", "conv-parent"),
+        )
+        con.execute(
+            "INSERT INTO conversation_summaries VALUES (?, ?, ?)",
+            ("conv-other", json.dumps([_to_file_uri(other_dir)]), ""),
+        )
+
+    parent_logs = brain / "conv-parent" / ".system_generated" / "logs"
+    parent_logs.mkdir(parents=True)
+    full_reply = "Full recovered assistant reply " + ("x" * 120)
+    (parent_logs / "transcript.jsonl").write_text(
+        _jsonl([
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+             "created_at": "2026-12-27T01:00:00Z", "content": "realaguser check real format"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-12-27T01:00:01Z", "thinking": "internal thought", "tool_calls": [{"name": "read_file"}]},
+            {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-12-27T01:00:02Z", "content": "tool output noise"},
+            {"step_index": 3, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE",
+             "created_at": "2026-12-27T01:00:03Z", "content": "system note"},
+            {"step_index": 4, "source": "SYSTEM", "type": "CHECKPOINT", "status": "DONE",
+             "created_at": "2026-12-27T01:00:04Z", "content": "checkpoint summary"},
+            {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-12-27T01:00:05Z", "content": "Truncated preview...", "truncated_fields": ["content"]},
+        ]),
+        encoding="utf-8",
+    )
+    (parent_logs / "transcript_full.jsonl").write_text(
+        _jsonl([
+            {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-12-27T01:00:05Z", "content": full_reply},
+        ]),
+        encoding="utf-8",
+    )
+
+    child_logs = brain / "conv-child" / ".system_generated" / "logs"
+    child_logs.mkdir(parents=True)
+    (child_logs / "transcript.jsonl").write_text(
+        _jsonl([
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+             "created_at": "2026-12-27T01:01:00Z", "content": "childsubagent task prompt"},
+        ]),
+        encoding="utf-8",
+    )
+
+    other_logs = brain / "conv-other" / ".system_generated" / "logs"
+    other_logs.mkdir(parents=True)
+    (other_logs / "transcript.jsonl").write_text(
+        _jsonl([
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+             "created_at": "2026-12-27T01:02:00Z", "content": "otherprojsecret should stay out"},
+        ]),
+        encoding="utf-8",
+    )
+
+    with closing(HubStore(tmp_path / "real.sqlite3")) as store:
+        pid = store.create_project("RealProj", [str(proj_dir)])
+        discovery = DiscoveryManager(store)
+        discovery.register(pid, "antigravity", str(brain), include_history=True)
+        col = Collector(store, [], discovery=discovery)
+        col.scan_once()
+
+        rows = store.db.execute(
+            "SELECT session_id, role, text FROM messages WHERE project_id=? ORDER BY session_id, seq",
+            (pid,),
+        ).fetchall()
+        assert [(r["session_id"], r["role"], r["text"]) for r in rows] == [
+            ("antigravity:conv-child", "user", "childsubagent task prompt"),
+            ("antigravity:conv-parent", "user", "realaguser check real format"),
+            ("antigravity:conv-parent", "assistant", full_reply),
+        ]
+        # Verify child session lineage recorded cleanly.
+        child_sess = store.db.execute(
+            "SELECT kind, parent_session_id FROM sessions WHERE id='antigravity:conv-child'"
+        ).fetchone()
+        assert child_sess is not None
+        assert child_sess["kind"] == "subagent"
+        assert child_sess["parent_session_id"] == "antigravity:conv-parent"
+        # No warning diagnostics from known non-message step types.
+        diags = [d for d in store.status()["sources"] if d["status"] == "warning"]
+        assert diags == []
+        # Foreign project never imported.
+        assert store.search_context(pid, "otherprojsecret")["items"] == []
+        # Handoffs accept antigravity as both from_tool and to_tool.
+        hid = store.create_handoff(pid, "AG handoff", "Body", ["step"], [], "antigravity", from_tool="codex")["id"]
+        assert store.get_handoff(hid, project_id=pid)["to_tool"] == "antigravity"
+        hid2 = store.create_handoff(pid, "From AG", "Body", [], [], "codex", from_tool="antigravity")["id"]
+        assert store.get_handoff(hid2, project_id=pid)["from_tool"] == "antigravity"

@@ -249,6 +249,83 @@ def test_resolve_hook_invocation_and_entry_detection(tmp_path):
         windows=True,
     ) == [r"& 'C:\Program Files\Memory Hub\memory-hub-hook.exe'"]
 
+
+def test_antigravity_hook_normalization_debounce_output_and_preview(tmp_path):
+    # PreInvocation invocationNum == 0 proceeds; invocationNum > 0 is debounced cleanly.
+    first = normalize_hook_payload(
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "ag-conv-1",
+            "workspacePaths": ["/proj"],
+            "lastUserInput": "resume auth",
+            "invocationNum": 0,
+            "transcriptPath": "/home/u/.gemini/antigravity/brain/ag-conv-1/.system_generated/logs/transcript.jsonl",
+        },
+        tool="auto",
+    )
+    assert first is not None
+    assert first["tool"] == "antigravity"
+    assert first["event"] == "prompt_submit"
+    assert first["native_session_id"] == "ag-conv-1"
+    assert first["prompt"] == "resume auth"
+
+    debounced = normalize_hook_payload(
+        {
+            "hookEventName": "PreInvocation",
+            "conversationId": "ag-conv-1",
+            "workspacePaths": ["/proj"],
+            "invocationNum": 2,
+        },
+        tool="auto",
+    )
+    assert debounced is None
+
+    # Strict protojson output contracts.
+    assert format_hook_output("antigravity", "PreInvocation", "prompt_submit", {"additional_context": "hello"}) == {
+        "injectSteps": [{"systemMessage": {"systemMessage": "hello"}}]
+    }
+    assert format_hook_output("antigravity", "SessionStart", "session_start", {"additional_context": ""}) == {}
+    assert format_hook_output("antigravity", "Stop", "stop", {"decision": "block", "reason": "Save checkpoint"}) == {
+        "decision": "continue",
+        "reason": "Save checkpoint",
+    }
+
+    # Global & project hook preview/apply/idempotency/restore preserve existing named hooks.
+    config = HubConfig.initialize(tmp_path / "hub")
+    store = HubStore(config.db_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    pid = store.create_project("AGHooks", [str(project)])
+    manager = IntegrationManager(config, store)
+    manager.home = home
+    existing_hooks = {"other-hook": {"PreToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo ok"}]}]}}
+    global_path = home / ".gemini/config/hooks.json"
+    global_path.parent.mkdir(parents=True)
+    global_path.write_text(json.dumps(existing_hooks), encoding="utf-8")
+
+    try:
+        gp = manager.preview_global_hooks("antigravity")
+        assert gp["files"][0]["path"] == ".gemini/config/hooks.json"
+        ga = manager.apply(gp["id"])
+        data = json.loads(global_path.read_text(encoding="utf-8"))
+        assert "other-hook" in data
+        assert set(data["memory-hub"]) == {"SessionStart", "PreInvocation", "Stop"}
+        assert manager.preview_global_hooks("antigravity")["files"][0]["changed"] is False
+        manager.restore(ga["journal_id"])
+        assert json.loads(global_path.read_text(encoding="utf-8")) == existing_hooks
+
+        pp = manager.preview_hooks(pid, "antigravity")
+        assert pp["files"][0]["path"] == ".agents/hooks.json"
+        pa = manager.apply(pp["id"])
+        assert (project / ".agents/hooks.json").is_file()
+        assert manager.preview_hooks(pid, "antigravity")["files"][0]["changed"] is False
+        manager.restore(pa["journal_id"])
+        assert not (project / ".agents/hooks.json").exists()
+    finally:
+        store.close()
+
     # Frozen macOS app bundle -> POSIX-quoted sibling helper binary.
     assert _resolve_hook_invocation(
         "claude",

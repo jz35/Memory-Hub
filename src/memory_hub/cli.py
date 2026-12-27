@@ -31,7 +31,7 @@ def main(argv=None):
     restore = sub.add_parser("restore", help="restore a backup while the service is stopped")
     restore.add_argument("--backup", required=True)
     hook = sub.add_parser("hook", help="run deterministic lifecycle hook bridge from stdin JSON")
-    hook.add_argument("--tool", choices=("auto", "codex", "claude", "cursor"), default="auto")
+    hook.add_argument("--tool", choices=("auto", "codex", "claude", "cursor", "antigravity"), default="auto")
     hook.add_argument("--mode", choices=("basic", "auto", "strict"), default=None)
     hook.add_argument("--timeout", type=float, default=1.5)
     hook.add_argument("--max-tokens", type=int, default=None)
@@ -73,6 +73,11 @@ def main(argv=None):
             output(
                 {
                     "cursor": {
+                        "mcpServers": {
+                            "memory-hub": {"url": url, "headers": {"Authorization": "Bearer " + token}}
+                        }
+                    },
+                    "antigravity": {
                         "mcpServers": {
                             "memory-hub": {"url": url, "headers": {"Authorization": "Bearer " + token}}
                         }

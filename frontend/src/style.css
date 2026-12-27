@@ -168,6 +168,7 @@ time, .counter, .list-caption, .font-size-readout { font-variant-numeric: tabula
 .agent-glyph.codex { color: light-dark(#2877ed, #7cb1ff); }
 .agent-glyph.codex svg { transform: scale(1.12); }
 .agent-glyph.cursor { color: light-dark(#232323, #ededed); }
+.agent-glyph.antigravity { color: light-dark(#4f5bd5, #9aa6ff); }
 .agent-glyph.custom {
   background: light-dark(#323232, #e6e6e6);
   color: light-dark(#ffffff, #191919);
@@ -781,6 +782,7 @@ time, .counter, .list-caption, .font-size-readout { font-variant-numeric: tabula
 .tool-badge.codex { color: light-dark(#1d57ad, #9ec5ff); background: light-dark(#eef4ff, #1f304a); border-color: transparent; }
 .tool-badge.claude { color: light-dark(#9a4221, #ffc2a3); background: light-dark(#fff2eb, #42281e); border-color: transparent; }
 .tool-badge.cursor { color: light-dark(#2a2a2a, #e2e2e2); background: light-dark(#efefef, #2f3033); border-color: transparent; }
+.tool-badge.antigravity { color: light-dark(#3b46b0, #bcc5ff); background: light-dark(#eef0ff, #252946); border-color: transparent; }
 .session-card .tool-badge {
   padding: 0;
   border: 0;

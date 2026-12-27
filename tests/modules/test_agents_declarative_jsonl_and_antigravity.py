@@ -132,8 +132,8 @@ def test_antigravity_experimental_correlation_and_unknown_format(tmp_path):
     )
 
     adapter = AntigravityCaptureAdapter()
-    assert adapter.descriptor.experimental is True
-    assert adapter.descriptor.supported_capabilities == frozenset({"capture"})
+    assert adapter.descriptor.experimental is False
+    assert adapter.descriptor.supported_capabilities == frozenset({"capture", "recall", "handoff"})
     source = AdapterSource(agent_id="antigravity", path=str(root))
     assert len(adapter.discover((str(root),))) == 1
 

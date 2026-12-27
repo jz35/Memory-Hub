@@ -58,12 +58,22 @@ def test_default_registry_and_experimental_filtering():
     full = build_default_agent_registry(include_experimental=True)
     stable = build_default_agent_registry(include_experimental=False)
     assert {d.agent_id for d in full.list_descriptors()} == {"antigravity", "claude", "codex", "cursor"}
-    assert {d.agent_id for d in stable.list_descriptors()} == {"claude", "codex", "cursor"}
-    assert full.get_descriptor("antigravity").experimental is True
-    assert full.has_capture("codex") and full.has_capture("claude") and full.has_capture("cursor")
+    assert {d.agent_id for d in stable.list_descriptors()} == {"antigravity", "claude", "codex", "cursor"}
+    assert full.get_descriptor("antigravity").experimental is False
+    assert full.get_descriptor("antigravity").supported_capabilities == frozenset({"capture", "recall", "handoff"})
+    assert all(full.has_capture(a) for a in ("antigravity", "codex", "claude", "cursor"))
+
+    exp_reg = AgentRegistry()
+    exp_reg.register_capture(_ExperimentalCapture())
+    assert {d.agent_id for d in exp_reg.list_descriptors(include_experimental=True)} == {"proto-exp"}
+    assert exp_reg.list_descriptors(include_experimental=False) == []
 
     with pytest.raises(ValueError, match="capture"):
         AgentRegistry().register_capture(_NoCapture())
+
+
+class _ExperimentalCapture:
+    descriptor = AgentDescriptor("proto-exp", "Proto Exp", experimental=True, supported_capabilities=frozenset({"capture"}))
 
 
 class _NoCapture:

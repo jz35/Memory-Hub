@@ -12,9 +12,10 @@ type Props = {
   run: (action: () => Promise<void>, message?: string) => Promise<void>;
   act: (body: unknown) => Promise<Record<string, unknown>>;
   loadPreview: (tool: string) => void;
+  loadGlobalHookPreview?: (tool: BuiltInAgent) => void;
 };
 
-export function GlobalSettings({hub, busy, previewPanel, installationRow, run, act, loadPreview}: Props) {
+export function GlobalSettings({hub, busy, previewPanel, installationRow, run, act, loadPreview, loadGlobalHookPreview}: Props) {
   const [sourceTool, setSourceTool] = useState<BuiltInAgent>('codex');
   const [sourcePath, setSourcePath] = useState('');
   const deviceSources = hub?.device_sources || [];
@@ -39,10 +40,10 @@ export function GlobalSettings({hub, busy, previewPanel, installationRow, run, a
       {unassignedCount > 0 && <p role="status" className="muted">{t("当前待确认归属的消息：", "Messages pending project confirmation: ")}{unassignedCount}</p>}
       <form className="inline-actions" onSubmit={addDeviceSource}>
         <select value={sourceTool} disabled={busy} onChange={event => setSourceTool(event.target.value as BuiltInAgent)}>
-          {(['codex', 'claude', 'cursor'] as BuiltInAgent[]).map(tool => <option key={tool} value={tool}>{sessionToolLabels[tool]}</option>)}
+          {(['codex', 'claude', 'cursor', 'antigravity'] as BuiltInAgent[]).map(tool => <option key={tool} value={tool}>{sessionToolLabels[tool]}</option>)}
         </select>
         <input value={sourcePath} disabled={busy} onChange={event => setSourcePath(event.target.value)}
-          placeholder={sourceTool === 'claude' ? hub?.defaults.claude_root || '' : sourceTool === 'cursor' ? hub?.defaults.cursor_root || '' : hub?.defaults.codex_root || ''}/>
+          placeholder={sourceTool === 'claude' ? hub?.defaults.claude_root || '' : sourceTool === 'cursor' ? hub?.defaults.cursor_root || '' : sourceTool === 'antigravity' ? hub?.defaults.antigravity_root || '' : hub?.defaults.codex_root || ''}/>
         <button className="button" type="submit" disabled={busy || !sourcePath.trim()}>{t("启用来源", "Enable source")}</button>
       </form>
       {deviceSources.map(src => <div className="source-row" key={`${src.tool}:${src.path}`}>
@@ -70,7 +71,7 @@ export function GlobalSettings({hub, busy, previewPanel, installationRow, run, a
       <p>{t("此设置应用于所有项目。关闭后，Agent 仍可查看现有交接。", "Applies to every project. Agents can still read existing handoffs when disabled.")}</p>
     </div>
     <div className="settings-block"><h3>{t("全局接入", "Global integration")}</h3><p>{t("写入用户目录下的 MCP 配置和 Recall Skill，对所有项目生效。Agent 先用当前目录调用 resolve_project 找到项目，再查询记录。", "Install MCP settings and the Recall Skill in your home folder for all projects. Agents use resolve_project in the current directory before searching.")}</p>
-      <div className="inline-actions">{['codex', 'cursor'].map(tool => <button key={tool} className="button" disabled={busy} onClick={() => void loadPreview(tool)}>{t("预览", "Preview")} {tool === 'codex' ? 'Codex' : 'Cursor'} {t("全局接入", "Global integration")}</button>)}</div>
+      <div className="inline-actions">{['codex', 'cursor', 'antigravity'].map(tool => <button key={tool} className="button" disabled={busy} onClick={() => void loadPreview(tool)}>{t("预览", "Preview")} {sessionToolLabels[tool]} {t("全局接入", "Global integration")}</button>)}{loadGlobalHookPreview && <button className="button" disabled={busy} onClick={() => void loadGlobalHookPreview('antigravity')}>{t("预览 Antigravity 全局 Hook", "Preview Antigravity global hooks")}</button>}</div>
       {previewPanel}
       {hub?.integrations.filter(item => item.project_id === null).map(installationRow)}
     {hub && <SourceDiagnostics sources={hub.sources} projects={hub.projects}/>}

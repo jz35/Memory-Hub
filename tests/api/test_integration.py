@@ -197,3 +197,38 @@ def test_restore_preserves_original_crlf_bytes(tmp_path):
     integration.restore(applied['journal_id'])
     assert path.read_bytes() == original
     store.close()
+
+
+def test_antigravity_global_and_project_integration_handles_empty_mcp_config(tmp_path):
+    integration, project, pid, store = setup(tmp_path)
+    home = tmp_path / 'home'
+    mcp_path = home / '.gemini/config/mcp_config.json'
+    mcp_path.parent.mkdir(parents=True)
+    mcp_path.write_text('', encoding='utf-8')  # Real empty 0-byte mcp_config.json
+    integration.home = home
+
+    try:
+        # Global MCP + Skill
+        g_preview = integration.preview_global('antigravity')
+        assert [f['path'] for f in g_preview['files']] == [
+            '.gemini/config/mcp_config.json',
+            '.gemini/config/skills/memory-hub-recall/SKILL.md',
+        ]
+        assert integration.config.read_token not in json.dumps(g_preview)
+        applied = integration.apply(g_preview['id'])
+        merged = json.loads(mcp_path.read_text(encoding='utf-8'))
+        assert merged['mcpServers']['memory-hub']['url'].endswith('/mcp')
+        assert merged['mcpServers']['memory-hub']['headers']['Authorization'] == 'Bearer ' + integration.config.read_token
+        assert integration.apply(integration.preview_global('antigravity')['id'])['changed'] is False
+        integration.restore(applied['journal_id'])
+        assert mcp_path.read_text(encoding='utf-8') == ''
+
+        # Project-level installs Recall Skill only (no credential .gitignore entry)
+        p_preview = integration.preview(pid, 'antigravity')
+        assert [f['path'] for f in p_preview['files']] == ['.agents/skills/memory-hub-recall/SKILL.md']
+        p_applied = integration.apply(p_preview['id'])
+        assert not (project / '.gitignore').exists()
+        integration.restore(p_applied['journal_id'])
+        assert not (project / '.agents/skills/memory-hub-recall/SKILL.md').exists()
+    finally:
+        store.close()

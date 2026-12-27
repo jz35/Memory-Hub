@@ -648,7 +648,7 @@ export function App() {
             <option value="system">{t("跟随系统", "System")}</option>
           </select>
 </label>}
-      integration={<GlobalSettings hub={hub} busy={busy} previewPanel={previewPanel} installationRow={installationRow} run={run} act={act} loadPreview={toolName => void run(async () => {setPreview(await api<Preview>('integration', {operation: 'preview_global', tool: toolName}));})}/>}
+      integration={<GlobalSettings hub={hub} busy={busy} previewPanel={previewPanel} installationRow={installationRow} run={run} act={act} loadPreview={toolName => void run(async () => {setPreview(await api<Preview>('integration', {operation: 'preview_global', tool: toolName}));})} loadGlobalHookPreview={toolName => void run(async () => {setPreview(await api<Preview>('integration', {operation: 'preview_global_hooks', tool: toolName}));})}/>}
       sync={<SyncSettings api={api} changed={refresh}/>}/>}
     {renameProject && <RenameDialog label={t("项目名称", "Project name")} initial={renameProject.name} close={() => setRenameProject(null)}
       save={async name => {

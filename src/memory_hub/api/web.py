@@ -149,7 +149,8 @@ def routes(slot, config, sessions, action):
                                         for pid, enabled in store.collaboration.enabled_policies().items()},
                       'defaults': {'codex_root': str(config.codex_root),
                                    'cursor_root': str(config.cursor_root),
-                                   'claude_root': str(config.claude_root)},
+                                   'claude_root': str(config.claude_root),
+                                   'antigravity_root': str(config.antigravity_root)},
                       'auto': {'roots': config.auto_roots, 'include_history': config.auto_history,
                                'projects': runtime.scout.auto_projects()},
                       'version': __version__}

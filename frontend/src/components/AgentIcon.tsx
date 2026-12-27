@@ -12,6 +12,7 @@ export function normalizeAgentTool(value?: string): string {
   if (key === 'claude' || key.includes('claude')) return 'claude';
   if (key === 'codex' || key.includes('codex')) return 'codex';
   if (key === 'cursor' || key.includes('cursor')) return 'cursor';
+  if (key === 'antigravity' || key.includes('antigravity')) return 'antigravity';
   return key || 'custom';
 }
 
@@ -38,6 +39,13 @@ export function AgentIcon({tool, label, size = 17, glyphOnly = false}: AgentIcon
     return <span className="agent-glyph cursor" style={style} aria-hidden="true">
       <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" aria-hidden="true">
         <path d="M12 1L22 7V18L12 23L2 18V7ZM4 8L12 20V12L20 8Z"/>
+      </svg>
+    </span>;
+  }
+  if (kind === 'antigravity') {
+    return <span className="agent-glyph antigravity" style={style} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true">
+        <path d="M12 2.5C13.6 7.8 16.2 10.4 21.5 12C16.2 13.6 13.6 16.2 12 21.5C10.4 16.2 7.8 13.6 2.5 12C7.8 10.4 10.4 7.8 12 2.5Z"/>
       </svg>
     </span>;
   }

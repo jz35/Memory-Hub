@@ -1,4 +1,4 @@
-"""Stdlib-only lifecycle hook bridge for Codex, Claude Code and Cursor.
+"""Stdlib-only lifecycle hook bridge for Codex, Claude Code, Cursor and Antigravity.
 
 Keep this module free of third-party imports so hook subprocesses stay fast
 and fail open even when the Memory Hub local service is offline.
@@ -22,6 +22,7 @@ _EVENT_MAP = {
     "session_start": "session_start",
     "userpromptsubmit": "prompt_submit",
     "beforesubmitprompt": "prompt_submit",
+    "preinvocation": "prompt_submit",
     "prompt_submit": "prompt_submit",
     "posttooluse": "post_tool_use",
     "post_tool_use": "post_tool_use",
@@ -59,6 +60,8 @@ def _norm_path(value: str) -> str:
 def detect_tool(raw: dict, explicit: str = "auto") -> str:
     if explicit and explicit != "auto":
         return explicit.lower()
+    if any(k in raw for k in ("hookEventName", "conversationId", "workspacePaths", "invocationNum", "artifactDirectoryPath")):
+        return "antigravity"
     event_name = str(raw.get("hook_event_name") or raw.get("event") or "").strip().lower()
     if (
         event_name in _CURSOR_EVENTS
@@ -67,7 +70,7 @@ def detect_tool(raw: dict, explicit: str = "auto") -> str:
         or ("conversation_id" in raw and "session_id" not in raw)
     ):
         return "cursor"
-    if str(raw.get("tool_hint") or "").lower() in ("claude", "codex", "cursor"):
+    if str(raw.get("tool_hint") or "").lower() in ("claude", "codex", "cursor", "antigravity"):
         return str(raw["tool_hint"]).lower()
     if os.environ.get("CLAUDE_PROJECT_DIR") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
         return "claude"
@@ -75,16 +78,23 @@ def detect_tool(raw: dict, explicit: str = "auto") -> str:
 
 
 def normalize_hook_payload(raw: dict, tool: str = "auto", *, mode: str | None = None, max_tokens: int | None = None) -> dict | None:
-    """Normalize Codex, Claude Code or Cursor stdin JSON into the Hub hook schema."""
+    """Normalize Codex, Claude Code, Cursor or Antigravity stdin JSON into the Hub hook schema."""
     if not isinstance(raw, dict):
         return None
-    original_event = str(raw.get("hook_event_name") or raw.get("event") or "").strip()
+    original_event = str(raw.get("hook_event_name") or raw.get("hookEventName") or raw.get("event") or "").strip()
     canonical = _EVENT_MAP.get(original_event.lower())
     if not canonical:
         return None
     resolved_tool = detect_tool(raw, tool)
+    if (
+        resolved_tool == "antigravity"
+        and original_event.lower() == "preinvocation"
+        and isinstance(raw.get("invocationNum"), int)
+        and raw["invocationNum"] > 0
+    ):
+        return None
 
-    raw_roots = raw.get("workspace_roots")
+    raw_roots = raw.get("workspace_roots") or raw.get("workspacePaths")
     workspace_roots = (
         [str(item).strip() for item in raw_roots if isinstance(item, str) and item.strip()][:10]
         if isinstance(raw_roots, list)
@@ -97,15 +107,15 @@ def normalize_hook_payload(raw: dict, tool: str = "auto", *, mode: str | None = 
         cwd = os.environ["CLAUDE_PROJECT_DIR"]
 
     native_session_id = str(
-        raw.get("session_id") or raw.get("conversation_id") or ""
+        raw.get("session_id") or raw.get("conversation_id") or raw.get("conversationId") or ""
     ).strip()[:200]
     turn_id = str(raw.get("turn_id") or raw.get("generation_id") or "").strip()[:200]
-    prompt = str(raw.get("prompt") or raw.get("user_prompt") or "").strip()[:4000]
+    prompt = str(raw.get("prompt") or raw.get("user_prompt") or raw.get("lastUserInput") or "").strip()[:4000]
     assistant_message = str(
         raw.get("last_assistant_message") or raw.get("text") or raw.get("response") or ""
     ).strip()[:16000]
-    stop_hook_active = bool(raw.get("stop_hook_active"))
-    transcript_path = str(raw.get("transcript_path") or "").strip()[:1024]
+    stop_hook_active = bool(raw.get("stop_hook_active") or raw.get("continuationActive"))
+    transcript_path = str(raw.get("transcript_path") or raw.get("transcriptPath") or "").strip()[:1024]
 
     payload: dict = {
         "tool": resolved_tool,
@@ -121,10 +131,11 @@ def normalize_hook_payload(raw: dict, tool: str = "auto", *, mode: str | None = 
         "transcript_path": transcript_path,
     }
     if canonical == "post_tool_use":
-        payload["tool_name"] = str(raw.get("tool_name") or raw.get("tool") or "").strip()[:80]
-        tool_input = raw.get("tool_input")
+        tool_call = raw.get("toolCall") if isinstance(raw.get("toolCall"), dict) else {}
+        payload["tool_name"] = str(raw.get("tool_name") or tool_call.get("name") or raw.get("tool") or "").strip()[:80]
+        tool_input = raw.get("tool_input") if isinstance(raw.get("tool_input"), dict) else tool_call.get("args")
         if isinstance(tool_input, dict):
-            path_val = tool_input.get("file_path") or tool_input.get("path") or ""
+            path_val = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("Path") or ""
             if isinstance(path_val, str) and path_val.strip():
                 payload["file_path"] = path_val.strip()[:512]
         exit_code = raw.get("exit_code")
@@ -148,6 +159,14 @@ def normalize_hook_payload(raw: dict, tool: str = "auto", *, mode: str | None = 
 def format_hook_output(tool: str, original_event: str, canonical_event: str, result: dict) -> dict:
     """Format the Hub hook response back into each client's expected stdout JSON."""
     context = str(result.get("additional_context") or "").strip()
+    if tool == "antigravity":
+        if canonical_event in ("session_start", "prompt_submit"):
+            if not context:
+                return {}
+            return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
+        if canonical_event == "stop" and result.get("decision") == "block" and result.get("reason"):
+            return {"decision": "continue", "reason": str(result["reason"])}
+        return {}
     if tool == "cursor":
         if canonical_event == "session_start":
             return {"additional_context": context} if context else {}
@@ -526,7 +545,7 @@ def status_hook_cli(data_dir: str | Path, *, timeout: float = 2.0) -> dict:
 def cli_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Memory Hub deterministic lifecycle hook bridge")
     parser.add_argument("--data-dir", default=".memory-hub")
-    parser.add_argument("--tool", choices=("auto", "codex", "claude", "cursor"), default="auto")
+    parser.add_argument("--tool", choices=("auto", "codex", "claude", "cursor", "antigravity"), default="auto")
     parser.add_argument("--mode", choices=("basic", "auto", "strict"), default=None)
     parser.add_argument("--timeout", type=float, default=1.5)
     parser.add_argument("--max-tokens", type=int, default=None)

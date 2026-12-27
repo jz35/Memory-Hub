@@ -9,7 +9,7 @@ import {SourceDiagnostics} from '../../components/SourceDiagnostics';
 import {AgentSourceImport} from './AgentSourceImport';
 import {CAPABILITY_KEYS, CAPABILITY_LABELS, capabilityReasonText} from './capabilities';
 
-const builtInAgents: BuiltInAgent[] = ['codex', 'cursor', 'claude'];
+const builtInAgents: BuiltInAgent[] = ['codex', 'cursor', 'claude', 'antigravity'];
 const detectionLabels = {
   enabled: t("发现已开启，等待新会话", "Discovery on, waiting for chats"), paused: t("发现已暂停", "Discovery paused"), not_found: t("未找到来源", "No source found"),
   needs_confirmation: t("需要确认来源", "Confirm source"), failed: t("检测失败", "Detection failed"),
@@ -104,7 +104,9 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
     </div>
     <div className="tool-grid">
       {builtInAgents.map(tool => {
-        const sourceRoot = tool === 'claude' ? hub.defaults.claude_root : hub.defaults.codex_root;
+        const sourceRoot = tool === 'claude' ? hub.defaults.claude_root
+          : tool === 'antigravity' ? (hub.defaults.antigravity_root || '')
+          : hub.defaults.codex_root;
         const detected = autoOnboarding?.sources.find(result => result.tool === tool);
         const registered = projectSources.filter(source => source.tool === tool);
         const unavailable = registered.some(source => source.enabled && hub.sources.some(issue =>
@@ -119,7 +121,7 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
         return <div className="tool-panel" key={tool}>
           <div className="tool-panel-title">
             <span className={'tool-symbol ' + tool}><AgentIcon tool={tool} label={sessionToolLabels[tool]} size={24}/></span>
-            <div><h3>{sessionToolLabels[tool]}</h3><p>{tool === 'claude' ? t("本机会话采集", "Local chat capture") : t("自动采集 · 只读召回", "Auto-capture · Read-only recall")}</p></div>
+            <div><h3>{sessionToolLabels[tool]}</h3><p>{tool === 'claude' ? t("本机会话采集", "Local chat capture") : tool === 'antigravity' ? t("自动采集 · MCP 召回 · Hook", "Auto-capture · MCP recall · Hooks") : t("自动采集 · 只读召回", "Auto-capture · Read-only recall")}</p></div>
           </div>
           {status && <div className="inline-actions"><span>{status}</span>
             {retryable && <button type="button" className="text-button" disabled={detectDisabled}
@@ -145,11 +147,12 @@ export function ToolsPage({hub, selected, projectId, pending, operate, cursorRoo
             {tool === 'claude' && <small>{t("填写本地 JSONL 日志目录。按日志中的工作目录匹配项目，采集结果保存在本机。", "Enter a local JSONL folder. Chats are matched by working directory and saved locally.")}</small>}
             {tool === 'codex' && <small>{t("只读取元数据匹配的项目会话。", "Only chats with matching metadata are read.")}</small>}
             {tool === 'cursor' && <small>{t("点选上面的目录后即可开启发现。", "Select a folder above to enable discovery.")}</small>}
+            {tool === 'antigravity' && <small>{t("填写本机 Antigravity 目录（默认 ~/.gemini/antigravity）。按 conversation_summaries.db 的工作区归属匹配当前项目。", "Enter local Antigravity folder (default ~/.gemini/antigravity). Matched to this project via conversation_summaries.db.")}</small>}
             <label className="checkbox"><input name="history" type="checkbox"/>{t("同时补录已有会话", "Import existing chats")}</label>
             <button className="button" disabled={pending.has(projectId + tool) || registered.some(r => pending.has(r.id)) || !selected.enabled || (tool === 'cursor' && !cursorRoot.trim())}>{t("开启自动发现", "Enable discovery")}</button>
           </form>
           {tool !== 'claude' && <div className="tool-panel-bottom">
-            <span>{t("项目级 MCP + Recall Skill", "Project MCP + Recall Skill")}</span>
+            <span>{tool === 'antigravity' ? t("项目级 Recall Skill（MCP 在全局设置中配置）", "Project Recall Skill (configure MCP in Global settings)") : t("项目级 MCP + Recall Skill", "Project MCP + Recall Skill")}</span>
             <button className="text-button" disabled={pending.has("preview") || !selected.enabled || !targetRoot} onClick={() => loadProjectPreview(tool)}>{t("预览接入 →", "Preview integration →")}</button>
           </div>}
         </div>;

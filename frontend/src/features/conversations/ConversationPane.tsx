@@ -161,6 +161,10 @@ export function ConversationPane({chatHost,
   const importing = discovery.filter(source => source.project_id === projectId && source.enabled &&
     (source.counts.pending || source.counts.baseline));
   const toolLabels = {...sessionToolLabels, ...agentLabels};
+  const customNames = new Set(Object.values(agentLabels).map(label => label.trim().toLowerCase()));
+  const toolFilterOptions = Object.entries(toolLabels).filter(
+    ([value]) => !(value === 'antigravity' && customNames.has('antigravity')),
+  );
   const cardProps = {session, setSession, deviceName, date, toolLabels};
   const sessionCanSync = session?.tool === 'codex' || session?.tool === 'cursor';
   const currentTopic = topics.find(item => item.id === topic);
@@ -223,7 +227,7 @@ export function ConversationPane({chatHost,
           {query && <button type="button" className="icon-button clear-search" aria-label={t('清除搜索', 'Clear search')} onClick={() => setQuery('')}><Icon name="close"/></button>}
         </label>
         <div className="filter-row">
-          <select aria-label={t("按工具筛选", "Filter by tool")} value={tool} onChange={e => setTool(e.target.value)}><option value="">{t("全部工具", "All tools")}</option>{Object.entries(toolLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <select aria-label={t("按工具筛选", "Filter by tool")} value={tool} onChange={e => setTool(e.target.value)}><option value="">{t("全部工具", "All tools")}</option>{toolFilterOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
           <select aria-label={t("按设备筛选", "Filter by device")} value={device} onChange={e => setDevice(e.target.value)}><option value="">{t("全部设备", "All devices")}</option>{selected.devices.map(id => <option key={id} value={id}>{deviceName(id)}</option>)}</select>
           <select aria-label={t("按主题筛选", "Filter by topic")} value={topic} onChange={e => setTopic(e.target.value)}><option value="">{t("全部主题", "All topics")}</option>{topics.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
         </div>
