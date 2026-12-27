@@ -232,3 +232,63 @@ def test_antigravity_global_and_project_integration_handles_empty_mcp_config(tmp
         assert not (project / '.agents/skills/memory-hub-recall/SKILL.md').exists()
     finally:
         store.close()
+
+
+def _link_dir(link, target):
+    import os
+    import subprocess
+    if os.name == 'nt':
+        subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], check=True, capture_output=True)
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_global_integration_allows_redirected_top_level_client_dir_only(tmp_path):
+    integration, project, pid, store = setup(tmp_path)
+    home = tmp_path / 'home'
+    home.mkdir()
+    moved = tmp_path / 'moved-gemini'
+    (moved / 'config').mkdir(parents=True)
+    mcp_path = moved / 'config/mcp_config.json'
+    mcp_path.write_text('', encoding='utf-8')
+    _link_dir(home / '.gemini', moved)
+    integration.home = home
+
+    try:
+        # Global MCP + Skill works across top-level junction/symlink
+        g_preview = integration.preview_global('antigravity')
+        applied = integration.apply(g_preview['id'])
+        assert json.loads(mcp_path.read_text(encoding='utf-8'))['mcpServers']['memory-hub']['url'].endswith('/mcp')
+        skill_path = moved / 'config/skills/memory-hub-recall/SKILL.md'
+        assert skill_path.exists()
+        integration.restore(applied['journal_id'])
+        assert mcp_path.read_text(encoding='utf-8') == ''
+        assert not skill_path.exists()
+
+        # Global hooks works across top-level junction/symlink
+        h_preview = integration.preview_global_hooks('antigravity')
+        h_applied = integration.apply(h_preview['id'])
+        hooks_path = moved / 'config/hooks.json'
+        assert 'memory-hub' in json.loads(hooks_path.read_text(encoding='utf-8'))
+        integration.restore(h_applied['journal_id'])
+        assert not hooks_path.exists()
+
+        # Project-level junction/symlink is still rejected
+        outside_agents = tmp_path / 'outside-agents'
+        outside_agents.mkdir()
+        _link_dir(project / '.agents', outside_agents)
+        with pytest.raises(ValueError, match='escapes'):
+            integration.preview(pid, 'antigravity')
+
+        # Nested escape below redirected global top-level dir is still rejected
+        import shutil
+        if (moved / 'config/skills').exists():
+            shutil.rmtree(moved / 'config/skills')
+        outside_skills = tmp_path / 'outside-skills'
+        outside_skills.mkdir()
+        _link_dir(moved / 'config/skills', outside_skills)
+        with pytest.raises(ValueError, match='escapes'):
+            integration.preview_global('antigravity')
+    finally:
+        store.close()
+

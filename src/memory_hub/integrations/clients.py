@@ -145,9 +145,29 @@ class IntegrationManager:
         return selected
 
     @staticmethod
-    def checked_path(root, relative):
-        path = root / relative
-        if path.is_symlink() or not path.resolve().is_relative_to(root):
+    def checked_path(root, relative, *, allow_top_dir_redirect=False):
+        rel = Path(relative)
+        if rel.is_absolute() or '..' in rel.parts:
+            raise ValueError('configuration path escapes the project')
+        path = root / rel
+        if path.is_symlink():
+            raise ValueError('configuration path escapes the project')
+        if allow_top_dir_redirect and len(rel.parts) >= 2:
+            top = root / rel.parts[0]
+            if top.exists():
+                if not top.is_dir():
+                    raise ValueError('configuration path escapes the project')
+                top_resolved = top.resolve()
+                resolved = path.resolve()
+                if not resolved.is_relative_to(top_resolved):
+                    raise ValueError('configuration path escapes the project')
+                cur = top
+                for part in rel.parts[1:]:
+                    cur = cur / part
+                    if cur.is_symlink() or (cur.exists() and not cur.resolve().is_relative_to(top_resolved)):
+                        raise ValueError('configuration path escapes the project')
+                return resolved
+        if not path.resolve().is_relative_to(root):
             raise ValueError('configuration path escapes the project')
         return path
 
@@ -266,7 +286,7 @@ class IntegrationManager:
                 'claude': '.claude/settings.json',
                 'cursor': '.cursor/hooks.json',
             }[tool]
-        path = self.checked_path(root, config_rel)
+        path = self.checked_path(root, config_rel, allow_top_dir_redirect=(project_id is None))
         if path.exists() and path.stat().st_size > 1024 * 1024:
             raise ValueError('configuration file exceeds size budget')
         before_text = path.read_bytes().decode('utf-8') if path.exists() else None
@@ -353,7 +373,7 @@ class IntegrationManager:
             skill_path = '.agents/skills/memory-hub-recall/SKILL.md'
             relatives = [skill_path]
             before = {}
-            path = self.checked_path(project, skill_path)
+            path = self.checked_path(project, skill_path, allow_top_dir_redirect=False)
             if path.exists() and path.stat().st_size > 1024 * 1024:
                 raise ValueError('configuration file exceeds size budget')
             before[skill_path] = path.read_bytes().decode('utf-8') if path.exists() else None
@@ -382,7 +402,7 @@ class IntegrationManager:
         relatives = [config_path, skill_path] + (['.gitignore'] if project_id else [])
         before = {}
         for relative in relatives:
-            path = self.checked_path(project, relative)
+            path = self.checked_path(project, relative, allow_top_dir_redirect=(project_id is None))
             if path.exists() and path.stat().st_size > 1024 * 1024:
                 raise ValueError('configuration file exceeds size budget')
             before[relative] = path.read_bytes().decode('utf-8') if path.exists() else None
@@ -452,7 +472,7 @@ class IntegrationManager:
         if f'{root.stat().st_dev}:{root.stat().st_ino}' != plan['root_identity']:
             raise ValueError('project directory identity changed; preview again')
         for relative, expected in plan[side].items():
-            path = self.checked_path(root, relative)
+            path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
             actual = path.read_bytes().decode('utf-8') if path.exists() else None
             if digest(actual) != digest(expected):
                 raise ValueError('configuration changed; preview again or resolve user edits first')
@@ -476,7 +496,7 @@ class IntegrationManager:
             for relative, content in plan['after'].items():
                 if f'{root.stat().st_dev}:{root.stat().st_ino}' != plan['root_identity']:
                     raise ValueError('project directory identity changed during apply')
-                path = self.checked_path(root, relative)
+                path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 current = path.read_bytes().decode('utf-8') if path.exists() else None
                 if current != plan['before'][relative]:
                     raise ValueError('configuration changed during apply')
@@ -487,7 +507,7 @@ class IntegrationManager:
             self.write(journal_path, json.dumps(journal, ensure_ascii=False))
         except Exception:
             for relative in reversed(written):
-                path = self.checked_path(root, relative)
+                path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 if path.read_bytes().decode('utf-8') == plan['after'][relative]:
                     self.write(path, plan['before'][relative])
             journal['status'] = 'rolled_back'
@@ -512,7 +532,7 @@ class IntegrationManager:
             for relative, content in plan['before'].items():
                 if f'{root.stat().st_dev}:{root.stat().st_ino}' != plan['root_identity']:
                     raise ValueError('project directory identity changed during restore')
-                current_path = self.checked_path(root, relative)
+                current_path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 current = current_path.read_bytes().decode('utf-8') if current_path.exists() else None
                 if current != plan['after'][relative]:
                     raise ValueError('configuration changed during restore')
@@ -523,7 +543,7 @@ class IntegrationManager:
             self.write(path, json.dumps(plan, ensure_ascii=False))
         except Exception:
             for relative in reversed(written):
-                current_path = self.checked_path(root, relative)
+                current_path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 current = current_path.read_bytes().decode('utf-8') if current_path.exists() else None
                 if current == plan['before'][relative]:
                     self.write(current_path, plan['after'][relative])
