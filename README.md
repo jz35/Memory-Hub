@@ -46,7 +46,9 @@ Each project can use multiple agents. Choose which capabilities to enable for ea
 | Keep context across sessions automatically | Preview and apply project-scoped [lifecycle hooks](docs/guide/agent-hooks.md) for Codex, Claude Code and Cursor with dual-layer task checkpoints and offline spooling. |
 | Delegate work | Configure an executor and project permissions separately. Task execution and review are experimental. |
 
-## Download v0.7.3
+## Download v0.7.3 (latest desktop installers)
+
+v0.8.0 source milestones (13–21× faster targeted append & FTS5 search, device-level source onboarding & 5-capability UI, experimental Antigravity capture and structured handoffs) are documented in the [v0.8.0 acceptance report](docs/releases/release-0.8.0.md). Desktop installers below remain on v0.7.3 until v0.8.0 binaries are built and published.
 
 [Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-v0.7.3-Linux-amd64.deb)
 

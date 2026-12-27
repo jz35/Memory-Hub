@@ -29,7 +29,6 @@ class Messages:
         evidence=None,
         _sync_import=False,
     ):
-        self.store.projects.require(project_id)
         if role not in ("user", "assistant", "tool"):
             raise ValueError("unsupported role")
         sid = f"{tool}:{session}"
@@ -37,22 +36,52 @@ class Messages:
         text = sanitize(text)
         evidence = sanitize_value(evidence or {})
         encoded = json.dumps(evidence, ensure_ascii=False)
+        now = utcnow()
         with self.store.transaction():
-            if self.store.db.execute(
-                "SELECT 1 FROM exclusions WHERE session_id=? AND native_key=?", (sid, native_key)
-            ).fetchone():
-                return None
-            self.store.db.execute(
-                "INSERT OR IGNORE INTO sessions(id,tool,source_session_id) VALUES(?,?,?)",
-                (sid, tool, session),
-            )
-            old = self.store.db.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
-            if not _sync_import:
-                owner = self.store.db.execute(
-                    "SELECT device_id FROM sync_sessions WHERE local_id=?", (sid,)
-                ).fetchone()
-                if owner:
-                    if owner[0] != self.store.local_device_id:
+            tx = self.store.tx_cache
+            if tx is not None:
+                projects_ok = tx.setdefault("projects_ok", set())
+                if project_id not in projects_ok:
+                    self.store.projects.require(project_id)
+                    projects_ok.add(project_id)
+                has_excl = tx.get("has_exclusions")
+                if has_excl is None:
+                    has_excl = bool(self.store.db.execute("SELECT 1 FROM exclusions LIMIT 1").fetchone())
+                    tx["has_exclusions"] = has_excl
+                if has_excl and self.store.db.execute(
+                    "SELECT 1 FROM exclusions WHERE session_id=? AND native_key=?", (sid, native_key)
+                ).fetchone():
+                    return None
+                sessions_ok = tx.setdefault("sessions_ok", set())
+                if sid not in sessions_ok:
+                    self.store.db.execute(
+                        "INSERT OR IGNORE INTO sessions(id,tool,source_session_id) VALUES(?,?,?)",
+                        (sid, tool, session),
+                    )
+                    if not _sync_import:
+                        owner = self.store.db.execute(
+                            "SELECT device_id FROM sync_sessions WHERE local_id=?", (sid,)
+                        ).fetchone()
+                        if owner and owner[0] != self.store.local_device_id:
+                            raise ValueError("remote session is read-only")
+                    sessions_ok.add(sid)
+                old = self.store.db.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
+            else:
+                self.store.projects.require(project_id)
+                if self.store.db.execute(
+                    "SELECT 1 FROM exclusions WHERE session_id=? AND native_key=?", (sid, native_key)
+                ).fetchone():
+                    return None
+                self.store.db.execute(
+                    "INSERT OR IGNORE INTO sessions(id,tool,source_session_id) VALUES(?,?,?)",
+                    (sid, tool, session),
+                )
+                old = self.store.db.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
+                if not _sync_import:
+                    owner = self.store.db.execute(
+                        "SELECT device_id FROM sync_sessions WHERE local_id=?", (sid,)
+                    ).fetchone()
+                    if owner and owner[0] != self.store.local_device_id:
                         raise ValueError("remote session is read-only")
             if old:
                 if old["project_id"] != project_id:
@@ -61,11 +90,11 @@ class Messages:
                     return mid
                 self.store.db.execute(
                     "INSERT INTO revisions VALUES(?,?,?,?,?)",
-                    (mid, old["revision"], old["text"], old["evidence"], utcnow()),
+                    (mid, old["revision"], old["text"], old["evidence"], now),
                 )
                 self.store.db.execute(
                     "UPDATE messages SET text=?,evidence=?,revision=revision+1,collected_at=? WHERE id=?",
-                    (text, encoded, utcnow(), mid),
+                    (text, encoded, now, mid),
                 )
                 self.delete_fts(mid)
             else:
@@ -79,19 +108,42 @@ class Messages:
                         native_key,
                         role,
                         text,
-                        timestamp or utcnow(),
-                        utcnow(),
+                        timestamp or now,
+                        now,
                         str(source),
                         position,
                         encoded,
                     ),
                 )
-            self.index(mid, text)
-            self.refresh_title(sid, new_role=None if old else role, project_id=project_id)
-            if not _sync_import and self.store.db.execute(
-                "SELECT 1 FROM sync_projects WHERE local_id=?", (project_id,)
-            ).fetchone():
-                self.store.sync_store.capture(mid)
+            self._index_body(mid, text)
+            if tx is not None:
+                sess_proj = tx.setdefault("session_project", {})
+                user_titled = tx.setdefault("user_titled", set())
+                prev_proj = sess_proj.get(sid)
+                if prev_proj is not None and prev_proj != project_id:
+                    user_titled.discard((prev_proj, sid))
+                    sess_proj[sid] = ""  # mark shared
+                elif prev_proj is None:
+                    sess_proj[sid] = project_id
+                if old is not None or (project_id, sid) not in user_titled:
+                    src = self.refresh_title(sid, new_role=None if old else role, project_id=project_id)
+                    if src == "user" and sess_proj.get(sid) == project_id:
+                        user_titled.add((project_id, sid))
+                if not _sync_import:
+                    sync_projects = tx.get("sync_projects")
+                    if sync_projects is None:
+                        sync_projects = {
+                            r[0] for r in self.store.db.execute("SELECT local_id FROM sync_projects")
+                        }
+                        tx["sync_projects"] = sync_projects
+                    if project_id in sync_projects:
+                        self.store.sync_store.capture(mid)
+            else:
+                self.refresh_title(sid, new_role=None if old else role, project_id=project_id)
+                if not _sync_import and self.store.db.execute(
+                    "SELECT 1 FROM sync_projects WHERE local_id=?", (project_id,)
+                ).fetchone():
+                    self.store.sync_store.capture(mid)
         return mid
 
     def note_session(self, tool, session, *, kind="main", parent_session="", agent_label=""):
@@ -128,6 +180,7 @@ class Messages:
             )
             if (next_kind, next_label) != (current["kind"], current["agent_label"]):
                 self.refresh_title(sid)
+            self.store.clear_tx_cache()
         return sid
 
     def refresh_title(self, sid, *, new_role=None, project_id=None):
@@ -184,6 +237,7 @@ class Messages:
             self.store.db.execute(
                 "UPDATE sessions SET title=?,title_source='manual' WHERE id=?", (title, sid)
             )
+            self.store.clear_tx_cache()
 
     def pin_session(self, project_id, session_id, pinned):
         if type(pinned) is not bool:
@@ -217,17 +271,19 @@ class Messages:
             )
             self.store.db.execute("DELETE FROM message_chunks WHERE message_id=?", (message_id,))
 
+    def _index_body(self, message_id: str, text: str) -> None:
+        db = self.store.db
+        for chunk, start in enumerate(range(0, max(1, len(text)), 1024)):
+            body = " ".join(tokens(text[max(0, start - 64):start + 1024]))
+            row = db.execute("INSERT INTO message_fts VALUES(?,?,?)", (message_id, chunk, body))
+            db.execute(
+                "INSERT INTO message_chunks(fts_rowid,message_id,chunk) VALUES(?,?,?)",
+                (row.lastrowid, message_id, chunk),
+            )
+
     def index(self, message_id: str, text: str) -> None:
         with self.store.transaction():
-            for chunk, start in enumerate(range(0, max(1, len(text)), 1024)):
-                body = " ".join(tokens(text[max(0, start - 64):start + 1024]))
-                row = self.store.db.execute(
-                    "INSERT INTO message_fts VALUES(?,?,?)", (message_id, chunk, body)
-                )
-                self.store.db.execute(
-                    "INSERT INTO message_chunks(fts_rowid,message_id,chunk) VALUES(?,?,?)",
-                    (row.lastrowid, message_id, chunk),
-                )
+            self._index_body(message_id, text)
 
     def delete(self, project_id, message_ids, *, _sync_import=False):
         self.store.projects.require(project_id)
@@ -253,6 +309,7 @@ class Messages:
                 sessions.add(row["session_id"])
             for sid in sessions:
                 self.refresh_title(sid)
+            self.store.clear_tx_cache()
 
     def deletion_preview(self, project_id, message_ids):
         self.store.projects.require(project_id)

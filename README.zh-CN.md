@@ -45,7 +45,9 @@ Codex 把验证码有效期改为 5 分钟，留下了一个问题：第 300 秒
 | 自动延续跨会话上下文 | 在项目中预览并启用 Codex、Claude Code 和 Cursor 的[生命周期 Hook](docs/guide/agent-hooks.md)，配合双层任务检查点与离线队列自动恢复进度。 |
 | 把任务交给另一个 Agent | 单独配置执行器和项目权限。任务执行与审查仍处于实验阶段。 |
 
-## 下载 v0.7.3
+## 下载 v0.7.3（当前最新桌面安装包）
+
+v0.8.0 源码阶段进展（定向追加与 FTS5 搜索提速 13–21×、设备级来源接入与五维能力状态界面、实验性 Antigravity 采集与结构化交接）详见 [v0.8.0 验收报告](docs/releases/release-0.8.0.md)。下方桌面安装包仍为 v0.7.3，待 v0.8.0 安装包构建发布后更新。
 
 [Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-v0.7.3-Linux-amd64.deb)
 

@@ -153,7 +153,7 @@ class Search:
             "WITH hit AS MATERIALIZED ("
             "SELECT message_id, bm25(message_fts) AS relevance FROM message_fts WHERE message_fts MATCH ?) "
             "SELECT m.id AS id, m.seq AS seq, m.timestamp,m.collected_at, min(hit.relevance) AS relevance "
-            "FROM hit JOIN messages m ON m.id=hit.message_id "
+            "FROM hit CROSS JOIN messages m ON m.id=hit.message_id "
             "JOIN sessions s ON s.id=m.session_id" + parent_join + " WHERE "
             + " AND ".join(clauses) + " GROUP BY m.id",
             [expr, *args],

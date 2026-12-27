@@ -25,6 +25,7 @@ class Projects:
         pid = str(uuid4())
         with self.store.transaction():
             self.store.db.execute("INSERT INTO projects(id,name) VALUES(?,?)", (pid, name.strip()))
+            self.store.clear_tx_cache()
             for path in paths:
                 self.map_path(pid, path)
         return pid
@@ -37,6 +38,7 @@ class Projects:
             if row and row[0] != project_id:
                 raise ValueError("path already belongs to another project")
             self.store.db.execute("INSERT OR IGNORE INTO paths VALUES(?,?)", (path, project_id))
+            self.store.clear_tx_cache()
 
     def mapped_paths(self, project_id):
         """Paths in registration order, with the first mapping as the primary directory."""
@@ -48,11 +50,26 @@ class Projects:
         """Return the most specific registered project, including paused projects."""
         if not path:
             return None
-        key = canonical(path)
-        rows = self.store.db.execute(
-            "SELECT p.path,p.project_id,r.enabled FROM paths p JOIN projects r ON r.id=p.project_id "
-            "ORDER BY length(p.path) DESC"
-        ).fetchall()
+        tx = self.store.tx_cache
+        if tx is not None:
+            canon_cache = tx.setdefault("canonical", {})
+            key = canon_cache.get(path)
+            if key is None:
+                key = canonical(path)
+                canon_cache[path] = key
+            rows = tx.get("project_paths")
+            if rows is None:
+                rows = self.store.db.execute(
+                    "SELECT p.path,p.project_id,r.enabled FROM paths p JOIN projects r ON r.id=p.project_id "
+                    "ORDER BY length(p.path) DESC"
+                ).fetchall()
+                tx["project_paths"] = rows
+        else:
+            key = canonical(path)
+            rows = self.store.db.execute(
+                "SELECT p.path,p.project_id,r.enabled FROM paths p JOIN projects r ON r.id=p.project_id "
+                "ORDER BY length(p.path) DESC"
+            ).fetchall()
         return next((row for row in rows if key == row["path"] or key.startswith(row["path"] + "/")), None)
 
     def resolve(self, path, include_paused=False):
@@ -108,6 +125,7 @@ class Projects:
             if paused:
                 self.store.collaboration.stop_project(project_id, "project_paused")
             self.store.db.execute("UPDATE projects SET enabled=? WHERE id=?", (not paused, project_id))
+            self.store.clear_tx_cache()
 
     def open_or_create(self, path, name):
         # Match the selected directory exactly: a child can be its own project.

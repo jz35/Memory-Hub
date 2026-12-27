@@ -17,6 +17,18 @@ _VISIBLE_TOPIC = """(
 class Topics:
     def __init__(self, store):
         self.store = store
+        self._matcher_cache: dict[str, tuple[int, tuple]] = {}
+
+    def _invalidate_matcher(self, project_id=None):
+        if project_id is None:
+            self._matcher_cache.clear()
+        else:
+            self._matcher_cache.pop(project_id, None)
+        tx = self.store.tx_cache
+        if tx is not None:
+            tx.pop("topics_active", None)
+            tx.pop("session_topic", None)
+            tx.pop("has_link_exclusions", None)
 
     def require(self, project_id, topic_id):
         self.store.projects.require(project_id)
@@ -45,6 +57,16 @@ class Topics:
                 "INSERT INTO topics(id,project_id,name,aliases,state) VALUES(?,?,?,?,?)",
                 (tid, project_id, name, json.dumps(aliases, ensure_ascii=False), state),
             )
+            cached = self._matcher_cache.get(project_id)
+            if cached is not None:
+                data_ver, flat_terms = cached
+                for term in (name, *aliases):
+                    if term:
+                        flat_terms.append((term.lower(), tid))
+                self._matcher_cache[project_id] = (data_ver, flat_terms)
+            tx = self.store.tx_cache
+            if tx is not None:
+                tx.pop("topics_active", None)
             return tid
 
     def list(self, project_id, query="", *, include_candidates=True):
@@ -155,12 +177,16 @@ class Topics:
                     raise ValueError("message not found in this project")
                 self.store.db.execute("DELETE FROM links WHERE topic_id=? AND message_id=?", (topic_id, mid))
                 self.store.db.execute("INSERT OR IGNORE INTO link_exclusions VALUES(?,?)", (topic_id, mid))
+            self._invalidate_matcher(project_id)
+            self.store.clear_tx_cache()
 
     def archive(self, project_id, topic_id):
         self.require(project_id, topic_id)
         with self.store.transaction():
             self.store.db.execute("DELETE FROM links WHERE topic_id=?", (topic_id,))
             self.store.db.execute("UPDATE topics SET state='archived' WHERE id=?", (topic_id,))
+            self._invalidate_matcher(project_id)
+            self.store.clear_tx_cache()
 
     def rename(self, project_id, topic_id, name, aliases):
         self.require(project_id, topic_id)
@@ -171,6 +197,8 @@ class Topics:
                 "UPDATE topics SET name=?,aliases=coalesce(?,aliases),state='confirmed' WHERE id=?",
                 (name, json.dumps(aliases, ensure_ascii=False) if aliases is not None else None, topic_id),
             )
+            self._invalidate_matcher(project_id)
+            self.store.clear_tx_cache()
 
     def confirm(self, project_id, topic_id):
         with self.store.transaction():
@@ -190,6 +218,8 @@ class Topics:
             self.store.db.execute("DELETE FROM links WHERE topic_id=?", (source,))
             self.store.db.execute("UPDATE topics SET merged_into=? WHERE id=?", (target, source))
             self.store.db.execute("UPDATE topics SET state='confirmed' WHERE id=?", (target,))
+            self._invalidate_matcher(project_id)
+            self.store.clear_tx_cache()
 
     def discard_cursor_wrappers(self, project_id, mid):
         """Repair only automatic metadata-derived candidates during the parser refresh."""
@@ -209,58 +239,112 @@ class Topics:
                     "AND NOT EXISTS(SELECT 1 FROM links WHERE topic_id=?)",
                     (row[0], row[0]),
                 )
+            if rows:
+                self._invalidate_matcher(project_id)
 
-    def assign(self, project_id, mid):
+    def assign(self, project_id, mid, *, role=None, text=None, session_id=None):
         with self.store.transaction():
-            self._assign(project_id, mid)
+            self._assign(project_id, mid, role=role, text=text, session_id=session_id)
 
-    def _assign(self, project_id, mid):
-        row = self.store.db.execute(
-            "SELECT role,text,session_id,seq FROM messages WHERE id=? AND project_id=?", (mid, project_id)
-        ).fetchone()
-        if not row:
+    def _active_topic_terms(self, project_id):
+        data_ver = self.store.db.execute("PRAGMA data_version").fetchone()[0]
+        cached = self._matcher_cache.get(project_id)
+        if cached is not None and cached[0] == data_ver:
+            return cached[1]
+        rows = self.store.db.execute(
+            "SELECT id,name,aliases FROM topics WHERE project_id=? AND state!='archived' "
+            "AND merged_into IS NULL ORDER BY name,id",
+            (project_id,),
+        ).fetchall()
+        flat_terms: list[tuple[str, str]] = []
+        for r in rows:
+            tid = r["id"]
+            for term in (r["name"], *json.loads(r["aliases"])):
+                if term:
+                    flat_terms.append((term.lower(), tid))
+        self._matcher_cache[project_id] = (data_ver, flat_terms)
+        return flat_terms
+
+    def _assign(self, project_id, mid, *, role=None, text=None, session_id=None):
+        seq = None
+        if role is None or text is None or session_id is None:
+            row = self.store.db.execute(
+                "SELECT role,text,session_id,seq FROM messages WHERE id=? AND project_id=?", (mid, project_id)
+            ).fetchone()
+            if not row:
+                return
+            role, text, session_id, seq = row["role"], row["text"], row["session_id"], row["seq"]
+        title = meaningful_line(text) if role == "user" else None
+        if role == "user" and not title:
             return
-        title = meaningful_line(row["text"]) if row["role"] == "user" else None
-        if row["role"] == "user" and not title:
-            return
-        text = row["text"].lower()
-        matches = [
-            t
-            for t in self.list(project_id)
-            if any(alias and alias.lower() in text for alias in [t["name"], *t["aliases"]])
-        ]
+        lowered = text.lower()
+        matched_ids: set[str] = set()
+        for term, tid in self._active_topic_terms(project_id):
+            if term in lowered:
+                matched_ids.add(tid)
+                if len(matched_ids) > 1:
+                    break
+        matches = list(matched_ids)
+        tx = self.store.tx_cache
         if len(matches) == 1:
-            tid = matches[0]["id"]
+            tid = matches[0]
         elif matches:
             return  # ambiguous: remains searchable at project scope
         else:
-            prior = self.store.db.execute(
-                "SELECT l.topic_id FROM topics t CROSS JOIN links l ON l.topic_id=t.id "
-                "JOIN messages m ON m.id=l.message_id "
-                "WHERE t.project_id=? AND m.project_id=? AND m.session_id=? AND m.seq<? "
-                "AND t.state!='archived' AND t.merged_into IS NULL "
-                "ORDER BY m.seq DESC, l.method='user' DESC, t.rowid LIMIT 1",
-                (project_id, project_id, row["session_id"], row["seq"]),
-            ).fetchone()
-            if prior:
-                tid = prior[0]
+            sess_key = (project_id, session_id)
+            prior_tid = tx.get("session_topic", {}).get(sess_key) if tx is not None else None
+            if prior_tid:
+                tid = prior_tid
             else:
-                if not title:
-                    return
-                earlier_users = self.store.db.execute(
-                    "SELECT text FROM messages WHERE project_id=? AND session_id=? AND seq<? AND role='user'",
-                    (project_id, row["session_id"], row["seq"]),
+                if seq is None:
+                    srow = self.store.db.execute(
+                        "SELECT seq FROM messages WHERE id=? AND project_id=?", (mid, project_id)
+                    ).fetchone()
+                    if not srow:
+                        return
+                    seq = srow["seq"]
+                prior = self.store.db.execute(
+                    "SELECT l.topic_id FROM topics t CROSS JOIN links l ON l.topic_id=t.id "
+                    "JOIN messages m ON m.id=l.message_id "
+                    "WHERE t.project_id=? AND m.project_id=? AND m.session_id=? AND m.seq<? "
+                    "AND t.state!='archived' AND t.merged_into IS NULL "
+                    "ORDER BY m.seq DESC, l.method='user' DESC, t.rowid LIMIT 1",
+                    (project_id, project_id, session_id, seq),
+                ).fetchone()
+                if prior:
+                    tid = prior[0]
+                else:
+                    if not title:
+                        return
+                    earlier_users = self.store.db.execute(
+                        "SELECT text FROM messages WHERE project_id=? AND session_id=? AND seq<? AND role='user'",
+                        (project_id, session_id, seq),
+                    )
+                    if any(meaningful_line(earlier["text"]) for earlier in earlier_users):
+                        return
+                    title = title[:60].rstrip()
+                    if self.store.db.execute(
+                        "SELECT 1 FROM topics WHERE project_id=? AND name=? AND state='archived'",
+                        (project_id, title),
+                    ).fetchone():
+                        return
+                    tid = self.create(project_id, title, [], "provisional")
+        if tx is not None:
+            has_excl = tx.get("has_link_exclusions")
+            if has_excl is None:
+                has_excl = bool(self.store.db.execute("SELECT 1 FROM link_exclusions LIMIT 1").fetchone())
+                tx["has_link_exclusions"] = has_excl
+            if not has_excl:
+                self.store.db.execute(
+                    "INSERT OR IGNORE INTO links VALUES(?,?,?) ON CONFLICT(topic_id,message_id) "
+                    "DO UPDATE SET method=excluded.method WHERE links.method!='user'",
+                    (tid, mid, "rule_candidate"),
                 )
-                if any(meaningful_line(earlier["text"]) for earlier in earlier_users):
-                    return
-                title = title[:60].rstrip()
-                if self.store.db.execute(
-                    "SELECT 1 FROM topics WHERE project_id=? AND name=? AND state='archived'",
-                    (project_id, title),
-                ).fetchone():
-                    return
-                tid = self.create(project_id, title, [], "provisional")
+                tx.setdefault("session_topic", {})[(project_id, session_id)] = tid
+                return
         self.link(project_id, tid, [mid], "rule_candidate")
+        if tx is not None:
+            tx.setdefault("session_topic", {})[(project_id, session_id)] = tid
 
     def cleanup(self, project_id):
         """Archive unusable candidates and fill gaps left in the project's topic links."""

@@ -70,6 +70,13 @@ class HubStore:
     def sync_store(self):
         return self.database.sync_store
 
+    @property
+    def tx_cache(self):
+        return self.database.tx_cache
+
+    def clear_tx_cache(self):
+        self.database.clear_tx_cache()
+
     def transaction(self):
         return self.database.transaction()
 
@@ -151,8 +158,8 @@ class HubStore:
     def discard_cursor_wrapper_topics(self, project_id, mid):
         return self.topics.discard_cursor_wrappers(project_id, mid)
 
-    def assign_topic(self, project_id, mid):
-        return self.topics.assign(project_id, mid)
+    def assign_topic(self, project_id, mid, **kwargs):
+        return self.topics.assign(project_id, mid, **kwargs)
 
     def create_handoff(self, *args, **kwargs):
         return self.handoffs.create(*args, **kwargs)

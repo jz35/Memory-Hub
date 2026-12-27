@@ -3,6 +3,7 @@ import re
 
 
 SESSION_TOOLS = ("codex", "cursor", "claude")
+CAPTURE_TOOLS = (*SESSION_TOOLS, "antigravity")
 
 
 def is_custom_agent(tool):
@@ -35,7 +36,7 @@ class Source:
     custom_spec: dict | None = None
 
     def __post_init__(self):
-        if self.tool not in SESSION_TOOLS and not (
+        if self.tool not in CAPTURE_TOOLS and not (
             is_custom_agent(self.tool) and self.custom_spec and self.authorized_root
             and self.root_identity and self.project_id and self.project_filter == (self.project_id,)
         ):

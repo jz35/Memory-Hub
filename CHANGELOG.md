@@ -2,6 +2,20 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
+## [0.8.0](docs/releases/release-0.8.0.md) · 2026-12-27
+
+- Achieved **13–21× faster** hot paths on Scale-S (single-file append P50 `191.6 → 9.13 ms`, P95 `214.5 → 10.93 ms`, FTS5 search `20.75 → ~1.6 ms`, zero directory scans on targeted append) and Scale-M append P95 `20.58 ms` (100,000 messages, 24× under the 500 ms target). Cold import improved `4.0×` (`21.09 → 5.26 s`, retaining full `jieba` CJK search and per-file crash-safe checkpoints).
+- Added modular monolith bounded contexts (`collaboration`, `agents`, `handoff`), unified 5-capability Agent Adapter registry with declarative JSONL config example, device-level source onboarding/revocation API, and bilingual 5-capability status UI.
+- Added Antigravity deep multi-file transcript correlation, duplicate `transcript_full.jsonl` filtering, and end-to-end acceptance gate (kept marked `experimental` pending authorized live-device capture).
+- Added experimental Schema v23 structured handoffs (`structured_handoff_experimental=false` by default, keeping legacy G3 default), read-only MCP `get_structured_handoff` / `batch_read_handoff_evidence`, 5-task frozen takeover corpus, and offline experiment harness (`live_llm_called=false`).
+- Added fast shift-left CI gates enforcing module boundaries, tight file sizes, zero stub functions, FTS5 query plans, rollback drills, and Antigravity acceptance.
+
+- 关键热路径实现 **13–21× 提速**：Scale-S 单文件追加 P50 `191.6 → 9.13 ms`、P95 `214.5 → 10.93 ms`、FTS5 搜索 `20.75 → ~1.6 ms`（定向追加 0 次全目录枚举）；Scale-M（10 万条消息）追加 P95 仅 `20.58 ms`。冷导入提速 `4.0×`（`21.09 → 5.26 s`，保留完整 `jieba` 中文分词与逐文件崩溃恢复事务）。
+- 完成模块化单体限界上下文（`collaboration`、`agents`、`handoff`）、统一五维能力 Agent Adapter 注册表与声明式 JSONL 示例、设备级日志来源接入/吊销接口及双语五维能力状态界面。
+- 支持 Antigravity 深层多文件会话关联与 `transcript_full.jsonl` 去重，并纳入端到端验收门禁（在获得授权真机采集前保留 `experimental` 标记）。
+- 新增实验性 Schema v23 结构化交接（默认关闭，维持 G3 为默认路径）、只读 MCP 工具 `get_structured_handoff` / `batch_read_handoff_evidence`、5 任务冻结接管语料与离线实验框架（未调用真实外部模型）。
+- 新增左移 CI 门禁，在全量测试前校验模块边界、文件体积上限、无空壳实现、FTS5 查询计划、回退开关与 Antigravity 验收。
+
 ## [0.7.3](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3) · 2026-12-21
 
 - Deterministic lifecycle hooks (`memory-hub hook` / bundled cross-platform `memory-hub-hook`) with dual-layer task checkpoints (Schema v22), MCP `list_memory_tasks` / `get_task_context` / `save_checkpoint`, direct loopback transport with fast timeout, and offline spool/cache resilience.

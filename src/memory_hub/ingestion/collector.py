@@ -3,11 +3,20 @@
 import asyncio
 from contextlib import suppress
 import hashlib
+import json
 from pathlib import Path
 import sys
 
 from watchfiles import awatch
 
+from ..models import Event
+from ..modules.agents.public import (
+    AdapterSource,
+    AntigravityCaptureAdapter,
+    SessionRef,
+    checkpoint_from_legacy_dict,
+    checkpoint_to_legacy_dict,
+)
 from .adapters import CURSOR_PARSER_VERSION, parse_claude_record, parse_cursor_text, parse_custom_record, parse_record
 from .codex_archive import (
     UNCOMPRESSED_LINE_CEILING,
@@ -59,23 +68,39 @@ class Collector:
         self._scan_lock = asyncio.Lock()
         self.scan_requested = asyncio.Event()
         self._targeted_ready = asyncio.Event()
+        self._root_resolve_cache: dict[str, Path] = {}
+
+    def _resolve_root(self, raw: str | Path) -> Path:
+        key = str(raw)
+        cached = self._root_resolve_cache.get(key)
+        if cached is not None:
+            return cached
+        resolved = Path(raw).resolve()
+        self._root_resolve_cache[key] = resolved
+        return resolved
 
     def _active_sources(self, snapshot=None):
         sources = list(self.sources)
-        seen = {(s.tool, str(Path(s.path).resolve())) for s in sources}
+        seen = {(s.tool, str(self._resolve_root(s.path))) for s in sources}
         if self.discovery:
             for discovered in self.discovery.sources(snapshot):
-                key = (discovered.tool, str(Path(discovered.path).resolve()))
+                key = (discovered.tool, str(self._resolve_root(discovered.path)))
                 if key not in seen:
                     sources.append(discovered)
                     seen.add(key)
         return [s for s in sources if s.enabled]
 
-    def _match_sources_for_path(self, candidate: Path, sources):
+    def _match_sources_for_path(self, candidate: Path, sources, root_cache=None):
         matched = []
         for source in sources:
             try:
-                root = Path(source.path).resolve()
+                if root_cache is not None:
+                    root = root_cache.get(source.path)
+                    if root is None:
+                        root = self._resolve_root(source.path)
+                        root_cache[source.path] = root
+                else:
+                    root = self._resolve_root(source.path)
             except OSError:
                 continue
             if candidate == root:
@@ -96,6 +121,7 @@ class Collector:
     def enqueue_changed_paths(self, paths, *, priority: str = "live") -> int:
         """Route watcher paths directly into the bounded TargetedScheduler without directory scans."""
         sources = self._active_sources()
+        root_cache = {}
         enqueued = 0
         for raw in paths:
             raw_path = Path(raw)
@@ -108,8 +134,13 @@ class Collector:
                 est_bytes = resolved.stat().st_size if resolved.is_file() else 0
             except OSError:
                 continue
-            matches = self._match_sources_for_path(resolved, sources)
+            matches = self._match_sources_for_path(resolved, sources, root_cache)
             for source, root in matches:
+                if source.tool == "antigravity":
+                    if resolved.name not in ("transcript.jsonl", "transcript_full.jsonl"):
+                        continue
+                    if resolved.name == "transcript_full.jsonl" and (resolved.parent / "transcript.jsonl").is_file():
+                        continue
                 logical = (
                     logical_jsonl(resolved)
                     if (source.tool == "codex" and resolved.name.endswith(".jsonl.zst"))
@@ -144,6 +175,7 @@ class Collector:
         processed = 0
         requeued = 0
         sources = self._active_sources()
+        root_cache = {}
         batch = self.scheduler.pop_batch(max_items=max_files)
         for item in batch:
             if self.stop.is_set():
@@ -154,7 +186,7 @@ class Collector:
                 path = Path(item.path)
                 matches = [
                     (src, root)
-                    for src, root in self._match_sources_for_path(path, sources)
+                    for src, root in self._match_sources_for_path(path, sources, root_cache)
                     if f"{src.tool}:{root}" == item.source_key
                 ]
                 for source, root in matches:
@@ -201,6 +233,7 @@ class Collector:
         more = False
         if self.stop.is_set():
             return False
+        self._root_resolve_cache.clear()
         snapshot = None
         if self.scout:
             try:
@@ -208,18 +241,23 @@ class Collector:
             except (OSError, ValueError) as exc:
                 self.store.diagnostic("auto-projects", "error", f"{type(exc).__name__}: {exc}")
         sources = list(self.sources)
-        seen = {(s.tool, str(Path(s.path).resolve())) for s in sources}
+        seen = {(s.tool, str(self._resolve_root(s.path))) for s in sources}
         if self.discovery:
             for discovered in self.discovery.sources(snapshot):
-                if (discovered.tool, str(Path(discovered.path).resolve())) not in seen:
+                if (discovered.tool, str(self._resolve_root(discovered.path))) not in seen:
                     sources.append(discovered)
-                    seen.add((discovered.tool, str(Path(discovered.path).resolve())))
+                    seen.add((discovered.tool, str(self._resolve_root(discovered.path))))
+        with self.store.lock:
+            cp_cache = {
+                row[0]: json.loads(row[1])
+                for row in self.store.db.execute("SELECT source_id, state FROM checkpoints")
+            }
         for source in sources:
             if self.stop.is_set():
                 return False
             if not source.enabled:
                 continue
-            root = Path(source.path).resolve()
+            root = self._resolve_root(source.path)
             root_key = self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root)
             archive = archived_codex(root) if source.tool == "codex" else None
             if not root.exists() and archive is None:
@@ -246,7 +284,7 @@ class Collector:
                     self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
                     break
                 try:
-                    more = bool(self._sync(source, path)) or more
+                    more = bool(self._sync(source, path, cp_cache=cp_cache)) or more
                 except FileNotFoundError:
                     self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
                 except Exception as exc:
@@ -260,6 +298,13 @@ class Collector:
             yield root
             return
         if not root.is_dir():
+            return
+        if source.tool == "antigravity":
+            adapter = AntigravityCaptureAdapter()
+            for session in adapter.enumerate(AdapterSource(agent_id="antigravity", path=str(root))):
+                if self.stop.is_set():
+                    return
+                yield Path(session.path)
             return
         for path in root.rglob("*"):
             if self.stop.is_set():
@@ -276,11 +321,6 @@ class Collector:
                 yield logical
                 continue
             if not path.is_file() or path.suffix not in (".jsonl", ".txt"):
-                continue
-            try:
-                if not path.resolve().is_relative_to(root):
-                    continue
-            except OSError:
                 continue
             yield path
 
@@ -324,8 +364,75 @@ class Collector:
                 return archived, True
         return path, False
 
-    def _sync(self, source, path):
+    def _sync_antigravity(self, source, path, *, cp_cache=None):
+        root = self._resolve_root(source.path)
+        if root.is_file():
+            root = root.parent
+        resolved_str = str(path) if (cp_cache is not None and path.is_absolute() and not source.authorized_root) else str(path.resolve())
+        key = "antigravity:" + resolved_str
+        cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
+        adapter = AntigravityCaptureAdapter()
+        ad_source = AdapterSource(agent_id="antigravity", path=str(root))
+        stat = path.stat()
+        if cp.get("size") == stat.st_size and cp.get("mtime") == stat.st_mtime_ns:
+            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            return False
+        hint = adapter.resolve(ad_source, SessionRef("antigravity", key, str(path), "", str(path)))
+        if hint.confidence == "exact" and source.project_id:
+            if not any(p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()):
+                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                return False
+        # Derive stable conversation ID skipping .system_generated/logs segments.
+        cur = path.parent
+        native_sid = cur.name
+        while cur != root and cur.is_relative_to(root):
+            if cur.name not in (".system_generated", "logs"):
+                native_sid = cur.name
+                break
+            cur = cur.parent
+        session_ref = SessionRef("antigravity", key, str(path), native_sid, str(path), hint=hint)
+        legacy_cp = checkpoint_from_legacy_dict(key, "antigravity", cp) if cp else None
+        batch = adapter.read(ad_source, session_ref, legacy_cp)
+        new_cp = checkpoint_to_legacy_dict(batch.candidate_checkpoint)
+        finished = bool(batch.candidate_checkpoint.cursor.get("finished"))
+        if finished:
+            new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+        with self.store.transaction():
+            route_cache = {}
+            for ev in batch.events:
+                event = Event(
+                    role=ev.role,
+                    text=ev.content,
+                    native_id=ev.native_event_id,
+                    timestamp=ev.timestamp or "",
+                    session_id=ev.native_session_id,
+                    cwd=ev.cwd,
+                    evidence=dict(ev.source_ref),
+                )
+                self._save(
+                    source, path, event, ev.source_order, batch.candidate_checkpoint.generation,
+                    {"session": ev.native_session_id, "cwd": ev.cwd},
+                    resolved_str=resolved_str, route_cache=route_cache,
+                )
+            if batch.diagnostics:
+                self._diagnostic(
+                    source, path, "warning", "已跳过无法解析或未知格式的 Antigravity 日志记录。",
+                    key=f"malformed:{key}", code=batch.diagnostics[0].get("code", "unknown_format"),
+                    skipped_count=len(batch.diagnostics),
+                )
+            self.store.save_checkpoint(key, new_cp)
+            self._diagnostic(
+                source, path,
+                "caught_up" if finished else "backfilling" if batch.has_more else "pending",
+                "" if finished else "waiting for complete records or next batch",
+                key=key,
+            )
+        return batch.has_more
+
+    def _sync(self, source, path, *, cp_cache=None):
         self.check_boundary(source, path)
+        if source.tool == "antigravity":
+            return self._sync_antigravity(source, path, cp_cache=cp_cache)
         physical, compressed = self._physical_log(source, path)
         if not physical.is_file():
             raise FileNotFoundError(path)
@@ -344,8 +451,9 @@ class Collector:
                 return prefix_hash(path, count, self.stop, opener=open_log)
             return prefix_hash(path, count, self.stop)
 
-        key = self.key(source, path)
-        cp = self.store.checkpoint(key)
+        resolved_str = str(path) if (cp_cache is not None and path.is_absolute() and not source.authorized_root) else str(path.resolve())
+        key = source.tool + ":" + resolved_str
+        cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
         stat = physical.stat()
         identity = f"{stat.st_dev}:{stat.st_ino}"
         parser_changed = (
@@ -355,9 +463,9 @@ class Collector:
         if cp.get("quarantined"):
             detail = ("自定义 JSONL 日志须增量追加，文件改写或替换已隔离。" if source.custom_spec
                       else "source rewrite after deletion needs explicit re-registration")
-            self._diagnostic(source, path, "quarantined", detail)
+            self._diagnostic(source, path, "quarantined", detail, key=key)
             return
-        if source.tool == "codex" and path.suffix == ".jsonl":
+        if source.tool == "codex" and path.suffix == ".jsonl" and not cp.get("lineage_noted"):
             self._note_codex_lineage(path)
         container_matches = compressed and self._same_container(cp, stat, identity)
         if container_matches and cp.get("archive_complete") and not refreshing:
@@ -369,7 +477,7 @@ class Collector:
         if source.project_id and not any(
             p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()
         ):
-            self._diagnostic(source, path, "paused", "project paused or removed")
+            self._diagnostic(source, path, "paused", "project paused or removed", key=key)
             return
         if path.suffix == ".txt":
             if source.tool != "cursor":
@@ -393,19 +501,21 @@ class Collector:
             if source.custom_spec:
                 with self.store.transaction():
                     self.store.save_checkpoint(key, {**cp, "quarantined": True})
-                self._diagnostic(source, path, "quarantined", "自定义 JSONL 日志须增量追加，文件改写或替换已隔离。")
+                self._diagnostic(source, path, "quarantined", "自定义 JSONL 日志须增量追加，文件改写或替换已隔离。", key=key)
                 return
             with self.store.lock:
                 excluded = self.store.db.execute(
                     "SELECT 1 FROM exclusions WHERE session_id=? OR instr(native_key,?)=1 LIMIT 1",
-                    (source.tool + ":" + sid, f"source:{path.resolve()}:v"),
+                    (source.tool + ":" + sid, f"source:{resolved_str}:v"),
                 ).fetchone()
             if excluded:
                 with self.store.transaction():
                     self.store.save_checkpoint(key, {**cp, "quarantined": True})
-                self._diagnostic(source, path, "quarantined", "rewritten source has deleted messages; inspect first")
+                self._diagnostic(source, path, "quarantined", "rewritten source has deleted messages; inspect first", key=key)
                 return
             offset = 0
+            if source.tool == "codex" and path.suffix == ".jsonl":
+                self._note_codex_lineage(path)
         anchor = cp.get("refresh_anchor") if refreshing else None
         if parser_changed and not rewritten and cp.get("offset", 0):
             anchor = {"offset": cp["offset"], "hash": cp["prefix_hash"]}
@@ -512,6 +622,7 @@ class Collector:
             raise ValueError("source changed during read; retry next scan")
         if anchor and not self._refresh_stable(source, key, cp, path, anchor):
             return
+        more = (not finished) and end - offset >= 512 * 1024
         with self.store.transaction():
             if source.custom_spec:
                 self.check_boundary(source, path)
@@ -521,8 +632,12 @@ class Collector:
                     (source.project_id, source.tool, source.authorized_root, source.root_identity),
                 ).fetchone():
                     return
+            route_cache = {}
             for event, start, ctx in events:
-                self._save(source, path, event, start, generation, ctx, repair_topics=refreshing)
+                self._save(
+                    source, path, event, start, generation, ctx,
+                    repair_topics=refreshing, resolved_str=resolved_str, route_cache=route_cache,
+                )
             skipped = self._save_skips(source, path, key, cp, oversized, uncertain_messages,
                                        rewritten or parser_changed)
             new_cp = {
@@ -535,6 +650,8 @@ class Collector:
                 "skipped": skipped,
                 **context,
             }
+            if source.tool == "codex" and path.suffix == ".jsonl":
+                new_cp["lineage_noted"] = True
             if source.tool == "claude" or source.custom_spec:
                 previous = {} if rewritten else cp.get("malformed", {})
                 if malformed:
@@ -561,12 +678,12 @@ class Collector:
             elif finished:
                 new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
             self.store.save_checkpoint(key, new_cp)
-        more = (not finished) and end - offset >= 512 * 1024
-        self._diagnostic(
-            source, path,
-            "caught_up" if finished else "backfilling" if more else "pending",
-            "" if finished else "waiting for complete records or next batch",
-        )
+            self._diagnostic(
+                source, path,
+                "caught_up" if finished else "backfilling" if more else "pending",
+                "" if finished else "waiting for complete records or next batch",
+                key=key,
+            )
         return more
 
     def _note_codex_lineage(self, path):
@@ -650,31 +767,39 @@ class Collector:
         shared_custom = source.custom_spec and source.custom_spec['source']['routing'] == 'cwd'
         return not (shared_builtin or shared_custom) or (isinstance(cwd, str) and absolute_cwd(cwd))
 
-    def _save(self, source, path, event, position, generation, context, repair_topics=False):
+    def _save(self, source, path, event, position, generation, context, repair_topics=False,
+              resolved_str=None, route_cache=None):
         cwd = event.cwd if source.custom_spec else event.cwd or context.get("cwd")
         if not self._valid_source_cwd(source, cwd):
             return
-        pid, binding, valid = route(self.store, source, dict(context, cwd=cwd), path)
+        cache_key = (cwd, context.get("session"))
+        if route_cache is not None and cache_key in route_cache:
+            pid, binding, valid = route_cache[cache_key]
+        else:
+            pid, binding, valid = route(self.store, source, dict(context, cwd=cwd), path)
+            if route_cache is not None:
+                route_cache[cache_key] = (pid, binding, valid)
         if binding and not self._project_allowed(source, pid):
             # Checkpoints are shared by path. Let the authorized source consume this batch.
             raise ValueError("managed session outside source scope")
         if not valid or not self._project_allowed(source, pid):
             return  # Never persist foreign-project bodies in unassigned or other projects.
+        path_str = resolved_str if resolved_str is not None else str(path.resolve())
         native = (
             event.native_id
             if event.native_id and event.native_id not in (":call", ":output")
-            else (f"source:{path.resolve()}:v{generation}:{position}")
+            else (f"source:{path_str}:v{generation}:{position}")
         )
         if not pid:
             self.store.hold_unassigned(
-                self.key(source, path),
+                source.tool + ":" + path_str,
                 {
                     "session": context["session"],
                     "tool": source.tool,
                     "native_key": native,
                     "role": event.role,
                     "text": event.text,
-                    "source": str(path.resolve()),
+                    "source": path_str,
                     "position": position,
                     "timestamp": event.timestamp,
                     "evidence": event.evidence,
@@ -688,7 +813,7 @@ class Collector:
             native,
             event.role,
             event.text,
-            source=str(path.resolve()),
+            source=path_str,
             position=position,
             timestamp=event.timestamp,
             evidence=event.evidence,
@@ -698,7 +823,9 @@ class Collector:
                 link_source_event(self.store, binding, native, mid)
             if repair_topics:
                 self.store.discard_cursor_wrapper_topics(pid, mid)
-            self.store.assign_topic(pid, mid)
+            self.store.assign_topic(
+                pid, mid, role=event.role, text=event.text, session_id=f"{source.tool}:{context['session']}"
+            )
 
     def _snapshot(self, source, path, cp):
         self.check_boundary(source, path)

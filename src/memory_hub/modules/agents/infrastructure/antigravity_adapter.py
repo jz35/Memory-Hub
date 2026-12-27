@@ -19,6 +19,7 @@ from .legacy_compat import legacy_source_key
 
 _TRANSCRIPT_NAMES = ("transcript.jsonl", "transcript_full.jsonl")
 _METADATA_NAMES = ("metadata.json", "workspace.json")
+_SKIP_SESSION_SEGMENTS = frozenset({".system_generated", "logs"})
 
 
 def _extract_workspace_candidates(meta: dict) -> list[str]:
@@ -35,26 +36,45 @@ def _extract_workspace_candidates(meta: dict) -> list[str]:
     return sorted(set(found))
 
 
+def _conversation_id(transcript_path: Path, source_root: Path) -> str:
+    cur = transcript_path.parent
+    while cur != source_root and cur.is_relative_to(source_root):
+        if cur.name not in _SKIP_SESSION_SEGMENTS:
+            return cur.name
+        cur = cur.parent
+    return transcript_path.parent.name
+
+
 def _correlate_workspace(transcript_path: Path, source_root: Path) -> ProjectHint:
-    """Correlate transcript file with sibling or parent workspace metadata without guessing."""
-    search_dirs = [transcript_path.parent]
-    if transcript_path.parent != source_root and transcript_path.parent.parent.is_relative_to(source_root):
-        search_dirs.append(transcript_path.parent.parent)
+    """Walk up to source_root checking metadata.json/workspace.json without guessing."""
+    search_dirs: list[Path] = []
+    cur = transcript_path.parent
+    while cur.is_relative_to(source_root) and len(search_dirs) < 8:
+        search_dirs.append(cur)
+        if cur == source_root:
+            break
+        cur = cur.parent
 
     candidates: set[str] = set()
     saw_metadata = False
     for directory in search_dirs:
+        if directory.is_symlink():
+            continue
+        found_in_dir = False
         for meta_name in _METADATA_NAMES:
             meta_file = directory / meta_name
             if not meta_file.is_file() or meta_file.is_symlink():
                 continue
             saw_metadata = True
+            found_in_dir = True
             try:
                 raw = json.loads(meta_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 return ProjectHint(confidence="missing", diagnostic="invalid_workspace_metadata")
             if isinstance(raw, dict):
                 candidates.update(_extract_workspace_candidates(raw))
+        if found_in_dir and candidates:
+            break
 
     if len(candidates) == 1:
         ws = next(iter(candidates))
@@ -110,19 +130,24 @@ class AntigravityCaptureAdapter:
         root = Path(source.path).resolve()
         if not root.is_dir() or root.is_symlink():
             return ()
-        sessions: list[SessionRef] = []
+        selected: dict[Path, Path] = {}
         for path in sorted(root.rglob("*.jsonl")):
             if path.is_symlink() or not path.is_file() or path.name not in _TRANSCRIPT_NAMES:
                 continue
             if not path.resolve().is_relative_to(root):
                 continue
+            prev = selected.get(path.parent)
+            if prev is None or (path.name == "transcript.jsonl" and prev.name != "transcript.jsonl"):
+                selected[path.parent] = path
+        sessions: list[SessionRef] = []
+        for path in (selected[d] for d in sorted(selected)):
             hint = _correlate_workspace(path, root)
             sessions.append(
                 SessionRef(
                     agent_id="antigravity",
                     source_key=legacy_source_key("antigravity", path),
                     path=str(path),
-                    native_session_id=path.parent.name,
+                    native_session_id=_conversation_id(path, root),
                     physical_path=str(path),
                     hint=hint,
                 )

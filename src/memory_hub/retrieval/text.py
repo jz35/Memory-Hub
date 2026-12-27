@@ -1,6 +1,7 @@
 """Application-side CJK and code tokenization for SQLite FTS5."""
 
 from datetime import datetime, timezone
+from functools import lru_cache
 import logging
 import re
 
@@ -10,17 +11,25 @@ jieba.setLogLevel(logging.ERROR)
 _WORDS = re.compile(r"[A-Za-z0-9_]+|[\u3400-\u9fff]+")
 
 
+@lru_cache(maxsize=16384)
+def _cjk_tokens(word: str, include_bigrams: bool) -> tuple[str, ...]:
+    parts = [t.strip() for t in jieba.cut_for_search(word) if t.strip()]
+    if include_bigrams:
+        # Bigrams preserve useful substrings even for names not in the dictionary.
+        parts.extend(word[i : i + 2] for i in range(len(word) - 1))
+    return tuple(dict.fromkeys(parts))
+
+
 def tokens(text: str) -> list[str]:
     result = []
     for word in _WORDS.findall(text.lower()):
-        if re.search(r"[\u3400-\u9fff]", word):
-            result.extend(jieba.cut_for_search(word))
-            # Bigrams preserve useful substrings even for names not in the dictionary.
-            result.extend(word[i : i + 2] for i in range(len(word) - 1))
+        if word[0] >= "\u3400":
+            result.extend(_cjk_tokens(word, True))
         else:
             result.append(word)
-            result.extend(p for p in word.split("_") if p)
-    return list(dict.fromkeys(t.strip() for t in result if t.strip()))
+            if "_" in word:
+                result.extend(p for p in word.split("_") if p)
+    return list(dict.fromkeys(result))
 
 
 _STOP = {"or", "and", "not", "near"}
@@ -38,8 +47,8 @@ def content_terms(query: str) -> list[str]:
     """Words that must occur together. Character bigrams stay in the index and the any-term fallback."""
     result = []
     for word in _WORDS.findall(query.lower()):
-        if re.search(r"[\u3400-\u9fff]", word):
-            result.extend(jieba.cut_for_search(word))
+        if word[0] >= "\u3400":
+            result.extend(_cjk_tokens(word, False))
         else:
             result.append(word)
             result.extend(part for part in word.split("_") if part)
