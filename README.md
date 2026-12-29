@@ -6,7 +6,7 @@
 
 [![Search, hand off, verify and review](docs/assets/memory-hub-tour.gif)](https://jz35.github.io/Memory-Hub/demo.html)
 
-**Try it** · Search for `verification code` to trace the change from ten minutes to five. Open **Handoffs** to see who picked up the test at exactly 300 seconds.
+**Try it** · Open the live demo to switch between **Codex**, **Cursor**, **Claude Code**, and **Antigravity**, inspect syntax-highlighted code and KaTeX formulas, follow a subagent thread, or load page 2 of a conversation instantaneously.
 
 [View handoff](docs/assets/handoffs.png) · [View task board](docs/assets/board.png) · Synthetic data. No login required.
 
@@ -18,11 +18,20 @@
 
 [Local demo](#demo) · [Docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
-## One handoff, three agents
+## What's new in v0.8.0
+
+| Area | Highlights |
+| --- | --- |
+| ⚡ **13–21× faster hot paths** | Targeted incremental append (`191.6 → 9.13 ms` P50, `0` directory scans) and FTS5 search (`20.75 → ~1.6 ms`) on Scale-S; Scale-M (100K messages) append P95 `20.58 ms`. |
+| 📖 **Editorial Markdown reader** | Redesigned v4 UI with semantic dark mode (`light-dark()`), sticky prompt outline, refined code blocks, KaTeX math, and role-filtered paging (`user,assistant`) that eliminates empty tool-only pages. |
+| ✦ **First-class Antigravity** | Built-in `transcript.jsonl` + `transcript_full.jsonl` truncation recovery, read-only `conversation_summaries.db` workspace/subagent correlation, global MCP (incl. 0-byte configs), Recall Skill, hooks (`PreInvocation` debounce), and handoffs. |
+| 🧩 **5-capability matrix & junctions** | Device-level source onboarding/revocation, per-agent 5-capability status UI (`capture` / `recall` / `handoff` / `execute` / `review`), and redirected top-level user config dir support (Windows junctions). |
+
+## One handoff, four agents
 
 ![Three robots share a project memory card](docs/assets/shared-memory.png)
 
-Codex changed the expiry to five minutes but left one question open. Would a code still work at exactly 300 seconds? Cursor tested 299, 300 and 301 seconds. Only the first passed verification. During review, Claude Code flagged a separate risk. Two simultaneous requests could reuse the same code.
+Codex changed the verification code expiry to five minutes and left the exact 300-second boundary open. Cursor tested 299, 300, and 301 seconds. Claude Code flagged a concurrent-reuse race during review. Antigravity picked up the rollout checklist and delegated a subagent trace to verify client compatibility.
 
 Open the original messages in Memory Hub to check what each agent verified and what still needs work.
 
@@ -40,19 +49,19 @@ Each project can use multiple agents. Choose which capabilities to enable for ea
 
 | Goal | Connection |
 | --- | --- |
-| Collect existing chats | Choose a built-in conversation source. Current integrations include Codex, Claude Code and Cursor. |
+| Collect existing chats | Choose a built-in conversation source. Current integrations include Codex, Claude Code, Cursor and Antigravity. |
 | Add another agent | Open the project's `··· → Tools → Add agent`. Configure a JSONL log folder and field mapping. Preview the messages and check visibility and project assignment before enabling collection. Convert other formats to JSONL first. |
 | Let an agent search project history | Connect an MCP client to the local Memory Hub server. It can search authorized records even if it doesn't produce logs that Memory Hub can collect. |
-| Keep context across sessions automatically | Preview and apply project-scoped [lifecycle hooks](docs/guide/agent-hooks.md) for Codex, Claude Code and Cursor with dual-layer task checkpoints and offline spooling. |
+| Keep context across sessions automatically | Preview and apply [lifecycle hooks](docs/guide/agent-hooks.md) for Codex, Claude Code, Cursor and Antigravity with dual-layer task checkpoints and offline spooling. |
 | Delegate work | Configure an executor and project permissions separately. Task execution and review are experimental. |
 
-## Download v0.7.3 (latest desktop installers)
+## Download v0.8.0
 
-v0.8.0 source milestones (13–21× faster targeted append & FTS5 search, device-level source onboarding & 5-capability UI, experimental Antigravity capture and structured handoffs) are documented in the [v0.8.0 acceptance report](docs/releases/release-0.8.0.md). Desktop installers below remain on v0.7.3 until v0.8.0 binaries are built and published.
+Highlights in v0.8.0: **13–21× faster** targeted incremental append and FTS5 search, redesigned editorial Markdown reader with semantic dark mode, first-class **Antigravity** capture / MCP recall / lifecycle hooks / handoffs, device-level source onboarding with a 5-capability status matrix, role-filtered reader pagination, and redirected global config directory support. See the [v0.8.0 release report](docs/releases/release-0.8.0.md) for benchmarks and details.
 
-[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-v0.7.3-Linux-amd64.deb)
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-v0.8.0-Linux-amd64.deb)
 
-Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3) before installing. All desktop packages bundle `memory-hub-hook` for automatic hooks. The Linux package was tested on Ubuntu 24.04.
+Verify the matching [SHA-256 checksum](https://github.com/jz35/Memory-Hub/releases/tag/v0.8.0) before installing. All desktop packages bundle `memory-hub-hook` for automatic hooks. The Linux package was tested on Ubuntu 24.04.
 
 ## Start with your own project
 

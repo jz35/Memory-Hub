@@ -148,7 +148,7 @@ class Messages:
 
     def note_session(self, tool, session, *, kind="main", parent_session="", agent_label=""):
         """Record Codex parent and kind. A later main record does not erase a known child or guardian."""
-        if tool not in ("codex", "cursor"):
+        if tool not in ("codex", "cursor", "antigravity"):
             raise ValueError("unsupported tool")
         if kind not in ("main", "subagent", "guardian"):
             raise ValueError("unsupported session kind")

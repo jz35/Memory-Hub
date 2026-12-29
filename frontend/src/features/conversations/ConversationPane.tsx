@@ -1,8 +1,9 @@
 import {createPortal} from 'react-dom';
 import {t} from '../../i18n';
-import {useEffect, useState, type Dispatch, type SetStateAction} from 'react';
+import {Fragment, useEffect, useState, type Dispatch, type SetStateAction} from 'react';
 import {api, params} from '../../api/client';
 import {sessionToolLabels, type ArchiveFilter, type Conversation, type ConversationPage, type Discovery, type Message, type Project, type Topic} from '../../api/types';
+import {AgentIcon} from '../../components/AgentIcon';
 import {scanProgress} from '../../components/scanProgress';
 import {ConversationReader, MessageBody} from '../../components/ConversationReader';
 import {Icon} from '../../components/Icon';
@@ -39,6 +40,8 @@ type Props = {
   messages: Message[];
   cursor: string | null;
   busy: boolean;
+  loadingMessages: boolean;
+  loadingMore: boolean;
   listReady: boolean;
   deviceName: (id: string) => string;
   date: (value: string) => string;
@@ -50,24 +53,57 @@ type Props = {
   linkTopic: (topicId: string, messageId: string) => void;
   setError: (value: string) => void;
   resume: () => void;
+  fontSize?: number;
+  outlineOpen?: boolean;
+  onToggleOutline?: (value?: boolean) => void;
+  onChangeFontSize?: (value: number) => void;
 };
 
 type SessionCardProps = Pick<Props, 'session' | 'setSession' | 'deviceName' | 'date'> & {toolLabels: Record<string, string>};
 
+function groupLabelFor(conversation: Conversation): string {
+  if (conversation.kind === 'main' && conversation.pinned) return t('已置顶', 'Pinned');
+  const parsed = Date.parse(conversation.latest_at || '');
+  if (!Number.isFinite(parsed)) return t('更早', 'Earlier');
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 86400000;
+  if (parsed >= startOfToday) return t('今天', 'Today');
+  if (parsed >= startOfToday - dayMs) return t('昨天', 'Yesterday');
+  if (parsed >= startOfToday - 7 * dayMs) return t('过去 7 天', 'Past 7 days');
+  return t('更早', 'Earlier');
+}
+
+function compactDate(value: string, formatter: (v: string) => string): string {
+  const parsed = Date.parse(value || '');
+  if (!Number.isFinite(parsed)) return formatter(value);
+  const now = new Date();
+  const d = new Date(parsed);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (parsed >= startOfToday) return d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false});
+  if (parsed >= startOfToday - 86400000) return t('昨天', 'Yesterday');
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
 function SessionCard({conversation, session, setSession, deviceName, date, toolLabels}:
   SessionCardProps & {conversation: Conversation}) {
   const active = session?.id === conversation.id;
+  const label = toolLabels[conversation.tool] || conversation.tool;
   return <button aria-pressed={active} className={'session-card' + (active ? ' selected' : '')}
     onClick={() => setSession(conversation)}>
-    <h3>{conversation.preview || t("会话记录", "Chats")}</h3>
-    <div className="session-meta">
-      <span className={'tool-badge ' + conversation.tool}>{toolLabels[conversation.tool] || conversation.tool}</span>
-      {conversation.kind !== 'main' && <span>{conversation.kind === 'guardian' ? t("审查", "Review") : t("子任务", "Subtask")}</span>}
-      {conversation.kind === 'main' && conversation.pinned && <span>{t("已置顶", "Pinned")}</span>}
-      {conversation.archived && <span>{t("已归档", "Archived")}</span>}
-      <time title={deviceName(conversation.device_id) + ' · ' + conversation.turns + t(' 轮提问', ' prompts')}>
-        {conversation.is_remote && deviceName(conversation.device_id) + ' · '}{date(conversation.latest_at)}
+    <div className="session-card-head">
+      <AgentIcon tool={conversation.tool} label={label} size={15}/>
+      <h3>{conversation.preview || t("会话记录", "Chats")}</h3>
+      <time title={deviceName(conversation.device_id) + ' · ' + date(conversation.latest_at) + ' · ' + conversation.turns + t(' 轮提问', ' prompts')}>
+        {compactDate(conversation.latest_at, date)}
       </time>
+    </div>
+    <div className="session-meta">
+      <span className={'tool-badge ' + conversation.tool}>{label}</span>
+      {conversation.kind !== 'main' && <span className="meta-pill">{conversation.kind === 'guardian' ? t("审查", "Review") : t("子任务", "Subtask")}</span>}
+      {conversation.kind === 'main' && conversation.pinned && <span className="meta-pill">{t("已置顶", "Pinned")}</span>}
+      {conversation.archived && <span className="meta-pill">{t("已归档", "Archived")}</span>}
+      {conversation.is_remote && <span className="meta-remote">{deviceName(conversation.device_id)}</span>}
     </div>
     {!!conversation.topic_labels.length && <span className="session-topics">
       {conversation.topic_labels.map(topic => <span key={topic.id}>{topic.name}</span>)}
@@ -118,15 +154,19 @@ function ChildSessions({projectId, parentId, snapshot, archiveFilter, archiveVer
 
 export function ConversationPane({chatHost,
   selected, discovery, agentLabels, projectId, query, setQuery, tool, setTool, device, setDevice, topic, setTopic, topics,
-  conversations, nextOffset, session, setSession, messages, cursor, busy, listReady, deviceName, date,
+  conversations, nextOffset, session, setSession, messages, cursor, busy, loadingMessages, loadingMore, listReady, deviceName, date,
   setSection, moreSessions, moreMessages, run, act, linkTopic, setError,
   snapshot, includeSubagents, setIncludeSubagents, archiveFilter, setArchiveFilter, archiveVersion, pinVersion, archiveChanged,
-  resume,
+  resume, fontSize, outlineOpen,
 }: Props) {
   const [expandedParent, setExpandedParent] = useState<{projectId: string; id: string} | null>(null);
   const importing = discovery.filter(source => source.project_id === projectId && source.enabled &&
     (source.counts.pending || source.counts.baseline));
   const toolLabels = {...sessionToolLabels, ...agentLabels};
+  const customNames = new Set(Object.values(agentLabels).map(label => label.trim().toLowerCase()));
+  const toolFilterOptions = Object.entries(toolLabels).filter(
+    ([value]) => !(value === 'antigravity' && customNames.has('antigravity')),
+  );
   const cardProps = {session, setSession, deviceName, date, toolLabels};
   const sessionCanSync = session?.tool === 'codex' || session?.tool === 'cursor';
   const currentTopic = topics.find(item => item.id === topic);
@@ -160,6 +200,8 @@ export function ConversationPane({chatHost,
   </button>;
   if (!selected.enabled) return <div className="empty-panel"><h2>{t("项目已暂停", "Project paused")}</h2><p>{t("恢复后可以继续采集和查询。", "Restore to resume collection and search.")}</p>
     <button className="button" disabled={busy} onClick={resume}>{t("恢复项目", "Resume project")}</button></div>;
+  let lastGroup = '';
+  const sessionToolLabel = session ? (toolLabels[session.tool] || session.tool) : '';
   return <>
     {rename && <RenameDialog label={t("会话标题", "Chat title")} initial={rename.preview} close={() => setRename(null)}
       save={async title => {
@@ -179,13 +221,25 @@ export function ConversationPane({chatHost,
     </section>}
     <section className="conversation-layout">
     {chatHost && createPortal(
-    <div className="conversation-list"><div className="list-tools"><label className="search-box"><Icon name="search"/><input aria-label={t("搜索项目对话", "Search project chats")} placeholder={t("查找讨论、决定、关键词…", "Search discussions and decisions…")} value={query} onChange={e => setQuery(e.target.value)}/></label><div className="filter-row"><select aria-label={t("按工具筛选", "Filter by tool")} value={tool} onChange={e => setTool(e.target.value)}><option value="">{t("全部工具", "All tools")}</option>{Object.entries(toolLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><select aria-label={t("按设备筛选", "Filter by device")} value={device} onChange={e => setDevice(e.target.value)}><option value="">{t("全部设备", "All devices")}</option>{selected.devices.map(id => <option key={id} value={id}>{deviceName(id)}</option>)}</select><select aria-label={t("按主题筛选", "Filter by topic")} value={topic} onChange={e => setTopic(e.target.value)}><option value="">{t("全部主题", "All topics")}</option>{topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></div></div>
-      <label className="checkbox session-filter">
-        <input type="checkbox" checked={includeSubagents}
-          onChange={event => setIncludeSubagents(event.target.checked)}/>
-        {t("显示子任务会话", "Show subtask chats")}
-      </label>
-      <div className="filter-row session-filter checkbox">
+    <div className="conversation-list">
+      <div className="list-tools">
+        <label className="search-box">
+          <Icon name="search"/>
+          <input aria-label={t("搜索项目对话", "Search project chats")} placeholder={t("搜索项目对话…", "Search project chats…")} value={query} onChange={e => setQuery(e.target.value)}/>
+          {query && <button type="button" className="icon-button clear-search" aria-label={t('清除搜索', 'Clear search')} onClick={() => setQuery('')}><Icon name="close"/></button>}
+        </label>
+        <div className="filter-row">
+          <select aria-label={t("按工具筛选", "Filter by tool")} value={tool} onChange={e => setTool(e.target.value)}><option value="">{t("全部工具", "All tools")}</option>{toolFilterOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+          <select aria-label={t("按设备筛选", "Filter by device")} value={device} onChange={e => setDevice(e.target.value)}><option value="">{t("全部设备", "All devices")}</option>{selected.devices.map(id => <option key={id} value={id}>{deviceName(id)}</option>)}</select>
+          <select aria-label={t("按主题筛选", "Filter by topic")} value={topic} onChange={e => setTopic(e.target.value)}><option value="">{t("全部主题", "All topics")}</option>{topics.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+        </div>
+      </div>
+      <div className="sidebar-filter-strip">
+        <label className="checkbox session-filter">
+          <input type="checkbox" checked={includeSubagents}
+            onChange={event => setIncludeSubagents(event.target.checked)}/>
+          {t("显示子任务会话", "Show subtask chats")}
+        </label>
         <select aria-label={t("对话归档筛选", "Archive filter")} value={archiveFilter}
           onChange={event => setArchiveFilter(event.target.value as ArchiveFilter)}>
           <option value="active">{t("未归档对话", "Active chats")}</option>
@@ -197,21 +251,27 @@ export function ConversationPane({chatHost,
       <div className="session-list">
         {conversations.map(conversation => {
           const expanded = listReady && expandedParent?.projectId === projectId && expandedParent.id === conversation.id;
-          return <div key={conversation.id} className="session-entry">
-            {conversation.kind === 'main' ? <RowActions label={`${t('对话操作 · ', 'Chat actions · ')}${conversation.preview || t("会话记录", "Chats")}`}
-              actions={actions(conversation)}><SessionCard conversation={conversation} {...cardProps}/></RowActions>
-              : <SessionCard conversation={conversation} {...cardProps}/>}
-            {conversation.subagent_count > 0 && <div className="session-children">
-              <button className="text-button" disabled={!listReady} aria-expanded={expanded}
-                onClick={() => setExpandedParent(expanded ? null : {projectId, id: conversation.id})}>
-                {t("含", "Includes")} {conversation.subagent_count} {t("个子任务", " subtasks")}
-              </button>
-              {expanded && <ChildSessions key={`${snapshot}:${archiveVersion}:${archiveFilter}:${pinVersion}:${childRevision}`}
-                projectId={projectId} parentId={conversation.id} snapshot={snapshot}
-                archiveVersion={archiveVersion} archiveFilter={archiveFilter} archiveChanged={archiveChanged}
-                {...cardProps}/>}
-            </div>}
-          </div>;
+          const group = query ? '' : groupLabelFor(conversation);
+          const showGroup = !!group && group !== lastGroup;
+          if (group) lastGroup = group;
+          return <Fragment key={conversation.id}>
+            {showGroup && <h6 className="chat-group-label">{group}</h6>}
+            <div className="session-entry">
+              {conversation.kind === 'main' ? <RowActions label={`${t('对话操作 · ', 'Chat actions · ')}${conversation.preview || t("会话记录", "Chats")}`}
+                actions={actions(conversation)}><SessionCard conversation={conversation} {...cardProps}/></RowActions>
+                : <SessionCard conversation={conversation} {...cardProps}/>}
+              {conversation.subagent_count > 0 && <div className="session-children">
+                <button className="text-button" disabled={!listReady} aria-expanded={expanded}
+                  onClick={() => setExpandedParent(expanded ? null : {projectId, id: conversation.id})}>
+                  {t("含", "Includes")} {conversation.subagent_count} {t("个子任务", " subtasks")}
+                </button>
+                {expanded && <ChildSessions key={`${snapshot}:${archiveVersion}:${archiveFilter}:${pinVersion}:${childRevision}`}
+                  projectId={projectId} parentId={conversation.id} snapshot={snapshot}
+                  archiveVersion={archiveVersion} archiveFilter={archiveFilter} archiveChanged={archiveChanged}
+                  {...cardProps}/>}
+              </div>}
+            </div>
+          </Fragment>;
         })}
       {!conversations.length && <div className="list-empty"><Icon name="chat"/>
         {query || tool || topic || device ? <><h3>{t("没有匹配的讨论", "No matching chats")}</h3><p>{t("试试其他关键词或筛选条件。", "Try other keywords or filters.")}</p></>
@@ -229,8 +289,52 @@ export function ConversationPane({chatHost,
       {nextOffset !== null && <button className="load-more" disabled={busy || !listReady} onClick={() => void moreSessions()}>{t("更多会话", "More chats")}</button>}</div>
     </div>
     , chatHost)}
-    <div className="reader">{session ? <><div className="reader-header"><span className={'tool-badge ' + session.tool}>{toolLabels[session.tool] || session.tool}</span><h2>{session.preview || t("会话原文", "Transcript")}</h2><small>{session.id}</small>{renameControl}{archiveControl}</div><ConversationReader scope={projectId + ":" + session.id} key={session.id} messages={messages} renderMessage={(m, index) => <article className={'message ' + m.role} key={`${m.id}:${m.text_offset || 0}:${index}`}><div className="message-head"><strong>{m.role === 'user' ? t("你", "You") : m.role === 'assistant' ? (toolLabels[session.tool] || session.tool) : t("工具记录", "Tool records")}</strong><span title={m.device_id}>{m.is_remote ? t("远端", "Remote") : t("本机", "Local")} · {deviceName(m.device_id)}</span><time>{date(m.event_at || m.timestamp)}</time></div><MessageBody text={m.text}/><details><summary>{t("来源与引用", "Source & references")}</summary><code>{m.id}</code><p>{m.source}</p>{m.time_basis === 'collected_at' && <p>{t("来源时间缺失或无效，显示来源采集时间。", "Source time invalid or missing. Showing capture time.")}</p>}{Object.keys(m.evidence || {}).length > 0 && <pre>{JSON.stringify(m.evidence, null, 2)}</pre>}<button className="text-button" onClick={() => void navigator.clipboard.writeText(m.id).catch(() => setError(t("复制失败，请手动选择消息 ID", "Copy failed. Select the message ID manually.")))}>{t("复制消息 ID", "Copy message ID")}</button>{topics.length > 0 && <select aria-label={t("关联主题 ", "Link topic ") + m.id} defaultValue="" onChange={e => {const id = e.target.value; if (id) linkTopic(id, m.id);}}><option value="">{t("关联到主题…", "Link to topic…")}</option>{topics.map(t => <option value={t.id} key={t.id}>{t.name}</option>)}</select>}<button className="text-button danger" onClick={() => void run(async () => {const preview = await act({action: 'delete_preview', project_id: projectId, message_ids: [m.id]}); if (!window.confirm(`${!sessionCanSync ? t("删除本机 Memory Hub 中的这条原文？", "Delete this message from local Memory Hub?") : t("全局删除此条原文？删除会传播到所有已授权的同步设备，并从各端查询与工具证据中移除。", "Delete this message everywhere? This removes it from search and tool evidence on all authorized sync devices.")}${t('会影响 ', ' Affected: ')}${JSON.stringify(preview.messages)}${t('。原始客户端日志仍保留，旧备份按保留期清理。', '. Original client logs remain. Old backups expire under the retention policy.')}${!sessionCanSync ? '' : t("离线设备恢复同步后才会收到删除。", "Offline devices receive deletions when sync resumes.")}`)) return; await act({action: 'delete', project_id: projectId, message_ids: [m.id], confirm: true}); setSession(null);}, t("删除操作已处理", "Deletion processed"))}>{t("删除原文", "Delete message")}</button></details></article>}/>
-    {cursor && <div className="reader-more"><button className="load-more" disabled={busy} onClick={() => void moreMessages()}>{t("继续读取原文", "Load more messages")}</button></div>}</> : <div className="reader-empty"><Icon name="chat"/><h2>{t("选择一段对话", "Select a chat")}</h2><p>{t("从左侧打开记录，阅读完整原文。", "Open a chat on the left to read the transcript.")}<br/>{t("每条消息都可以查看来源和复制引用。", "Inspect sources and copy references for each message.")}</p></div>}</div>
+    <div className="reader">{session ? <>
+      <div className="reader-header">
+        <div className="reader-header-inner">
+          <h2>{session.preview || t("会话原文", "Transcript")}</h2>
+          <div className="reader-meta">
+            <AgentIcon tool={session.tool} label={sessionToolLabel} size={16}/>
+            <span className={'tool-badge ' + session.tool}>{sessionToolLabel}</span>
+            <span className="meta-sep" aria-hidden="true">·</span>
+            <time>{date(session.latest_at)}</time>
+            <span className="meta-sep" aria-hidden="true">·</span>
+            <span>{session.turns} {t('轮对话', 'turns')}</span>
+            <div className="reader-header-actions">
+              {renameControl}
+              {archiveControl}
+            </div>
+          </div>
+          <small className="reader-session-id">{session.id}</small>
+        </div>
+      </div>
+      <ConversationReader scope={projectId + ":" + session.id} key={session.id} messages={messages}
+        fontSize={fontSize} outlineOpen={outlineOpen} loading={loadingMessages} hasMore={!!cursor}
+        renderMessage={(m, index) => <article className={'message ' + m.role} key={`${m.id}:${m.text_offset || 0}:${index}`}>
+          {m.role === 'assistant' ? <div className="message-head assistant-head">
+            <AgentIcon tool={session.tool} label={sessionToolLabel} size={22}/>
+            <strong>{sessionToolLabel}</strong>
+            <time>{date(m.event_at || m.timestamp)}</time>
+            <span className="message-origin" title={m.device_id}>{m.is_remote ? t("远端", "Remote") : t("本机", "Local")} · {deviceName(m.device_id)}</span>
+          </div> : <div className="message-head user-head">
+            <span className="message-origin" title={m.device_id}>{m.is_remote ? t("远端", "Remote") : t("本机", "Local")} · {deviceName(m.device_id)}</span>
+            <time>{date(m.event_at || m.timestamp)}</time>
+            <strong>{m.role === 'user' ? t("你", "You") : t("工具记录", "Tool records")}</strong>
+          </div>}
+          <MessageBody text={m.text}/>
+          <details className="message-source">
+            <summary>{t("来源与引用", "Source & references")}</summary>
+            <code>{m.id}</code>
+            <p>{m.source}</p>
+            {m.time_basis === 'collected_at' && <p>{t("来源时间缺失或无效，显示来源采集时间。", "Source time invalid or missing. Showing capture time.")}</p>}
+            {Object.keys(m.evidence || {}).length > 0 && <pre>{JSON.stringify(m.evidence, null, 2)}</pre>}
+            <button className="text-button" onClick={() => void navigator.clipboard.writeText(m.id).catch(() => setError(t("复制失败，请手动选择消息 ID", "Copy failed. Select the message ID manually.")))}>{t("复制消息 ID", "Copy message ID")}</button>
+            {topics.length > 0 && <select aria-label={t("关联主题 ", "Link topic ") + m.id} defaultValue="" onChange={e => {const id = e.target.value; if (id) linkTopic(id, m.id);}}><option value="">{t("关联到主题…", "Link to topic…")}</option>{topics.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select>}
+            <button className="text-button danger" onClick={() => void run(async () => {const preview = await act({action: 'delete_preview', project_id: projectId, message_ids: [m.id]}); if (!window.confirm(`${!sessionCanSync ? t("删除本机 Memory Hub 中的这条原文？", "Delete this message from local Memory Hub?") : t("全局删除此条原文？删除会传播到所有已授权的同步设备，并从各端查询与工具证据中移除。", "Delete this message everywhere? This removes it from search and tool evidence on all authorized sync devices.")}${t('会影响 ', ' Affected: ')}${JSON.stringify(preview.messages)}${t('。原始客户端日志仍保留，旧备份按保留期清理。', '. Original client logs remain. Old backups expire under the retention policy.')}${!sessionCanSync ? '' : t("离线设备恢复同步后才会收到删除。", "Offline devices receive deletions when sync resumes.")}`)) return; await act({action: 'delete', project_id: projectId, message_ids: [m.id], confirm: true}); setSession(null);}, t("删除操作已处理", "Deletion processed"))}>{t("删除原文", "Delete message")}</button>
+          </details>
+        </article>}/>
+      {cursor && <div className="reader-more"><button className="load-more" disabled={busy || loadingMore} aria-busy={loadingMore} onClick={() => void moreMessages()}>{loadingMore ? t("正在读取原文…", "Loading more messages…") : t("继续读取原文", "Load more messages")}</button></div>}
+    </> : <div className="reader-empty"><Icon name="chat"/><h2>{t("选择一段对话", "Select a chat")}</h2><p>{t("从左侧打开记录，阅读完整原文。", "Open a chat on the left to read the transcript.")}<br/>{t("每条消息都可以查看来源和复制引用。", "Inspect sources and copy references for each message.")}</p></div>}</div>
     </section>
   </>;
 }

@@ -8,7 +8,7 @@ import stat
 import time
 from uuid import uuid4
 
-from ..models import SESSION_TOOLS, Source, is_custom_agent
+from ..models import CAPTURE_TOOLS, Source, is_custom_agent
 from .adapters import claude_context
 from .task_sessions import resolve_task_session
 from .codex_archive import archived_codex, discovery_candidate, open_transcript, readable_log
@@ -58,6 +58,27 @@ class DiscoveryManager:
         if is_custom_agent(tool):
             yield from iter_custom_logs(root)
             return
+        if tool == 'antigravity':
+            selected = {}
+            for directory, dirs, files in os.walk(root, followlinks=False):
+                dir_path = Path(directory)
+                dirs[:] = [d for d in dirs if not (dir_path / d).is_symlink()
+                           and (dir_path / d).resolve().is_relative_to(root)]
+                for name in files:
+                    if name not in ('transcript.jsonl', 'transcript_full.jsonl'):
+                        continue
+                    path = dir_path / name
+                    try:
+                        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+                            continue
+                    except OSError:
+                        continue
+                    prev = selected.get(dir_path)
+                    if prev is None or (name == 'transcript.jsonl' and prev.name != 'transcript.jsonl'):
+                        selected[dir_path] = path
+            for dir_path in sorted(selected):
+                yield selected[dir_path]
+            return
         for directory, dirs, files in os.walk(root, followlinks=False):
             dirs[:] = [d for d in dirs if not (Path(directory) / d).is_symlink()
                        and not (tool == 'claude' and d == 'subagents')
@@ -91,7 +112,7 @@ class DiscoveryManager:
                  file_snapshot=None, expected_identity=None):
         self.store._project(project_id)
         custom = is_custom_agent(tool)
-        if tool not in SESSION_TOOLS and not custom:
+        if tool not in CAPTURE_TOOLS and not custom:
             raise ValueError('unsupported tool')
         if type(confirm_identity) is not bool:
             raise ValueError('confirm_identity must be a boolean')
@@ -322,6 +343,8 @@ class DiscoveryManager:
                             state = 'unsupported'
                         elif row['tool'] == 'claude':
                             state = self._claude_file_state(path, row['project_id'])
+                        elif row['tool'] == 'antigravity':
+                            state = self._antigravity_file_state(root, path, row['project_id'])
                         else:
                             state = self._codex_state(path, located, row['project_id'])
                     except (OSError, ValueError, TypeError, AttributeError):
@@ -355,6 +378,20 @@ class DiscoveryManager:
             except (OSError, ValueError) as exc:
                 self.store.diagnostic(root_key, 'error', str(exc), **metadata)
         return sources
+
+    def _antigravity_file_state(self, root, path, project_id):
+        from ..modules.agents.public import AdapterSource, AntigravityCaptureAdapter, SessionRef
+
+        adapter = AntigravityCaptureAdapter()
+        hint = adapter.resolve(
+            AdapterSource(agent_id='antigravity', path=str(root)),
+            SessionRef('antigravity', '', str(path), '', str(path)),
+        )
+        if hint.confidence == 'exact' and hint.cwd:
+            return 'accepted' if self.store.resolve_project(hint.cwd) == project_id else 'unmatched'
+        if hint.confidence == 'ambiguous':
+            return 'unmatched'
+        return 'pending'
 
     def _claude_file_state(self, path, project_id):
         cwd, state = read_claude_cwd(path)

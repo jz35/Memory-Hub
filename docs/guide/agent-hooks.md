@@ -22,6 +22,7 @@ Prompt-only reminders are easy for coding agents to miss across new chats or too
 | Codex | `.codex/hooks.json` | `SessionStart` / `UserPromptSubmit` / `Stop` | Injects `hookSpecificOutput.additionalContext`; `strict` may issue a single non-repeating `block` (requires trusting project hooks in `/hooks`). / 注入 `additionalContext`；`strict` 模式在存在未保存变更时最多提示一次（需在 `/hooks` 信任项目 Hook）。 |
 | Claude Code | `.claude/settings.json` | `SessionStart` / `UserPromptSubmit` / `Stop` | Injects `hookSpecificOutput.additionalContext`; `strict` may issue a single `block`. / 注入 `additionalContext`；`strict` 模式最多提示一次。 |
 | Cursor | `.cursor/hooks.json` | `sessionStart` / `beforeSubmitPrompt` / `afterAgentResponse` | Injects `additional_context` (`beforeSubmitPrompt` includes `continue: true`); always observe-only and never blocks. / 注入 `additional_context`；始终仅观察，不阻塞。 |
+| Antigravity | `.agents/hooks.json` (project) / `~/.gemini/config/hooks.json` (global) | `SessionStart` / `PreInvocation` / `Stop` | Outputs protojson `injectSteps` / `decision`; debounces `PreInvocation` when `invocationNum > 0` to avoid duplicate injection; supports Windows directory junctions on top-level global config dirs. / 输出规范 protojson `injectSteps` / `decision`；`invocationNum > 0` 自动防抖避免重复注入，并兼容顶层全局目录联接。 |
 
 **Observed client behavior / 已确认客户端差异**：Interactive Cursor IDE fires all three hooks (`sessionStart`, `beforeSubmitPrompt`, `afterAgentResponse`). Headless `cursor-agent -p` currently fires only `sessionStart` for context injection; conversation writes rely on log collection until the client exposes the remaining hooks in headless mode.
 
@@ -37,7 +38,7 @@ Prompt-only reminders are easy for coding agents to miss across new chats or too
 
 1. Open the project in Memory Hub and go to `··· → Tools → Automatic memory hooks` (`··· → 工具接入 → 自动记忆 Hook`).
 2. Choose `basic`, `auto`, or `strict` mode.
-3. Click **Preview** for Codex, Claude Code, or Cursor to inspect the exact idempotent JSON patch targeting that project folder.
+3. Click **Preview** for Codex, Claude Code, Cursor, or Antigravity to inspect the exact idempotent JSON patch (global Antigravity hooks are also available under Settings → Global integration).
 4. Apply the patch after reviewing it. Existing unrelated client settings are preserved, conflict detection guards manual edits, and you can restore the previous file state cleanly.
 5. Check the observed hook activity and latest checkpoint timestamp on the same page.
 

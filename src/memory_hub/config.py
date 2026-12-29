@@ -45,6 +45,7 @@ class HubConfig:
     auto_history: bool = True
     codex_sessions: str = ""
     cursor_projects: str = ""
+    antigravity_home: str = ""
     allow_agent_handoff_writes: bool = True
     ui_theme: str = 'light'
     collaboration_defaults: dict = field(default_factory=lambda: _collaboration_defaults({}))
@@ -74,6 +75,12 @@ class HubConfig:
     @property
     def claude_root(self):
         return (Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects").resolve()
+
+    @property
+    def antigravity_root(self):
+        return Path(self.antigravity_home) if self.antigravity_home else Path(
+            os.environ.get("ANTIGRAVITY_HOME") or Path.home() / ".gemini" / "antigravity"
+        )
 
     @classmethod
     def initialize(cls, directory):
@@ -113,6 +120,7 @@ class HubConfig:
             bool(settings.get("auto_history", True)),
             str(settings.get("codex_sessions", "")),
             str(settings.get("cursor_projects", "")),
+            str(settings.get("antigravity_home", "")),
             settings.get("allow_agent_handoff_writes", True) is True,
             ui_theme=ui_theme if ui_theme in APPEARANCE_THEMES else 'light',
             collaboration_defaults=_collaboration_defaults(settings.get("collaboration_defaults", {})),
@@ -133,6 +141,7 @@ class HubConfig:
             "auto_history": self.auto_history,
             "codex_sessions": self.codex_sessions,
             "cursor_projects": self.cursor_projects,
+            "antigravity_home": self.antigravity_home,
             "allow_agent_handoff_writes": self.allow_agent_handoff_writes,
             "ui_theme": self.ui_theme,
             "collaboration_defaults": _collaboration_defaults(self.collaboration_defaults),

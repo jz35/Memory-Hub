@@ -3,6 +3,7 @@ import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {api, changeAgentRun, date, getAgentRuns, params} from '../../api/client';
 import {sessionToolLabels, type AgentRunPage, type AgentRunStatus, type HandoffDetail,
   type Handoff, type HandoffPage, type HandoffStatus, type HandoffStatusResult, type Project} from '../../api/types';
+import {AgentIcon} from '../../components/AgentIcon';
 import {Icon} from '../../components/Icon';
 import {RenameDialog} from '../../components/RenameDialog';
 import {RowActions} from '../../components/RowActions';
@@ -194,7 +195,15 @@ function HandoffReader({project, handoffId, revision, changed, agentWritesEnable
     <div className="handoff-detail-header">
       <div>
         <h2>{detail.title}</h2>
-        <p className="muted">{direction(detail.from_tool, detail.to_tool)} · {statusLabels[detail.status]}</p>
+        <div className="handoff-route">
+          <AgentIcon tool={detail.from_tool} label={toolLabel(detail.from_tool)} size={15}/>
+          <span>{toolLabel(detail.from_tool)}</span>
+          <Icon name="arrow"/>
+          <AgentIcon tool={detail.to_tool} label={sessionToolLabels[detail.to_tool] || detail.to_tool} size={15}/>
+          <span>{sessionToolLabels[detail.to_tool] || t("接收方未知", "Unknown recipient")}</span>
+          <span className="meta-sep" aria-hidden="true">·</span>
+          <span className={'status-chip ' + detail.status}><span className={'v4-dot ' + detail.status} aria-hidden="true"/>{statusLabels[detail.status]}</span>
+        </div>
       </div>
       <div className="handoff-actions">
         <button className="button primary" onClick={() => void copy(instruction)}>{t("复制给", "Copy instructions for ")} {target} {t("的指令", " ")}</button>
@@ -349,8 +358,14 @@ export function ProjectHandoffs({project, resume, busy, agentWritesEnabled}: {
         {label: t("重命名", "Rename"), disabled: removing, run: () => setRename(item)},
         {label: t("移除", "Remove"), danger: true, disabled: removing, run: () => void remove(item)},
       ]}>
-        <button className={'session-card' + (item.id === selected ? ' selected' : '')}
+        <button className={'session-card handoff-card' + (item.id === selected ? ' selected' : '')}
           aria-pressed={!creating && item.id === selected} onClick={() => {setCreating(false); setSelected(item.id);}}>
+          <span className="handoff-card-top">
+            <AgentIcon tool={item.from_tool} label={toolLabel(item.from_tool)} size={14}/>
+            <Icon name="arrow"/>
+            <AgentIcon tool={item.to_tool} label={toolLabel(item.to_tool)} size={14}/>
+            <span className={'v4-dot ' + item.status} aria-hidden="true"/>
+          </span>
           <strong>{item.title}</strong>
           <small>{direction(item.from_tool, item.to_tool)} · {statusLabels[item.status]} · {date(item.updated_at)}</small>
         </button>

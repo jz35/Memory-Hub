@@ -6,7 +6,7 @@
 
 [![搜索、交接、验证和审查演示](docs/assets/memory-hub-tour.gif)](https://jz35.github.io/Memory-Hub/demo.html)
 
-**试一试**　点击上图，搜索 `verification code`，查看有效期为什么从 10 分钟改成 5 分钟。打开 **Handoffs**，找出谁接手了第 300 秒的边界测试。
+**试一试**　打开在线交互演示，在 **Codex**、**Cursor**、**Claude Code** 和 **Antigravity** 之间切换，查看代码高亮、KaTeX 公式、子任务会话以及“继续读取原文”秒级翻页。
 
 [查看交接](docs/assets/handoffs.png) · [查看协作看板](docs/assets/board.png) · 合成数据，无需登录。
 
@@ -17,11 +17,20 @@
 
 [本地演示](#demo) · [文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
-## 一次交接，三个 Agent
+## v0.8.0 核心更新
+
+| 模块 | 亮点 |
+| --- | --- |
+| ⚡ **关键热路径 13–21× 提速** | Scale-S 定向增量追加 `191.6 → 9.13 ms` P50（0 次全目录扫描），FTS5 搜索 `20.75 → ~1.6 ms`；Scale-M（10 万条消息）追加 P95 仅 `20.58 ms`。 |
+| 📖 **编辑风格 Markdown 阅读器** | 全新 v4 前端与语义化暗色模式（`light-dark()`），内置对话目录、代码高亮、KaTeX 公式与按角色分页（`user,assistant`），彻底消除纯 `tool` 空刷页。 |
+| ✦ **Antigravity 正式一等接入** | 支持真实 `transcript.jsonl` + `transcript_full.jsonl` 截断恢复、`conversation_summaries.db` 只读工作区/子会话关联、全局 MCP（兼容 0 字节配置）、Recall Skill、Hook（`PreInvocation` 防抖）与交接。 |
+| 🧩 **五维能力矩阵与目录联接** | 新增设备级日志来源启停/撤销、五维能力状态界面（`capture` / `recall` / `handoff` / `execute` / `review`），以及顶层全局配置目录联接（Windows Junction）支持。 |
+
+## 一次交接，四个 Agent
 
 ![三个机器人共享同一张项目记忆卡片](docs/assets/shared-memory.png)
 
-Codex 把验证码有效期改为 5 分钟，留下了一个问题：第 300 秒还能通过验证吗？Cursor 补测了第 299、300、301 秒，确认从第 300 秒起拒绝验证。Claude Code 在审查时又发现，两个并发请求可能会重复使用同一个验证码。
+Codex 把验证码有效期改为 5 分钟并留下第 300 秒边界问题；Cursor 补测了 299、300 和 301 秒；Claude Code 审查出并发重复使用隐患；Antigravity 接手发布检查清单并通过子会话核对了客户端兼容性。
 
 在 Memory Hub 里，你能打开每一步的原始对话，核对哪些测试已经通过、哪些问题还需要解决。
 
@@ -39,19 +48,19 @@ Codex 把验证码有效期改为 5 分钟，留下了一个问题：第 300 秒
 
 | 想做什么 | 如何接入 |
 | --- | --- |
-| 收集已有对话 | 选择内置会话来源。目前包括 Codex、Claude Code 和 Cursor。 |
+| 收集已有对话 | 选择内置会话来源。目前包括 Codex、Claude Code、Cursor 和 Antigravity。 |
 | 接入其他 Agent | 在项目的 `··· → 工具接入 → 添加 Agent` 中配置 JSONL 日志目录和字段映射。预览消息，确认可见内容和项目归属后启用。其他日志格式需要先转换。 |
 | 让 Agent 查阅项目历史 | 为支持 MCP 的客户端配置 Memory Hub 本地服务。客户端无需提供可采集的日志就能检索已授权的记录。 |
-| 自动延续跨会话上下文 | 在项目中预览并启用 Codex、Claude Code 和 Cursor 的[生命周期 Hook](docs/guide/agent-hooks.md)，配合双层任务检查点与离线队列自动恢复进度。 |
+| 自动延续跨会话上下文 | 预览并启用 Codex、Claude Code、Cursor 和 Antigravity 的[生命周期 Hook](docs/guide/agent-hooks.md)，配合双层任务检查点与离线队列自动恢复进度。 |
 | 把任务交给另一个 Agent | 单独配置执行器和项目权限。任务执行与审查仍处于实验阶段。 |
 
-## 下载 v0.7.3（当前最新桌面安装包）
+## 下载 v0.8.0
 
-v0.8.0 源码阶段进展（定向追加与 FTS5 搜索提速 13–21×、设备级来源接入与五维能力状态界面、实验性 Antigravity 采集与结构化交接）详见 [v0.8.0 验收报告](docs/releases/release-0.8.0.md)。下方桌面安装包仍为 v0.7.3，待 v0.8.0 安装包构建发布后更新。
+v0.8.0 核心升级：定向增量追加与 FTS5 搜索提速 **13–21×**、重设计的编辑风格 Markdown 阅读器与语义化暗色模式、正式内置 **Antigravity** 采集/MCP 召回/生命周期 Hook/交接、设备级日志来源接入与五维能力状态矩阵、按角色过滤的阅读器分页以及全局配置目录重定向支持。性能基准与验收详情见 [v0.8.0 发布报告](docs/releases/release-0.8.0.md)。
 
-[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.7.3/MemoryHub-v0.7.3-Linux-amd64.deb)
+[Windows x64](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-Windows-x64.zip) · [macOS Apple Silicon](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-macOS-arm64.zip) · [macOS Intel](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-macOS-x86_64.zip) · [Linux amd64 (.deb)](https://github.com/jz35/Memory-Hub/releases/download/v0.8.0/MemoryHub-v0.8.0-Linux-amd64.deb)
 
-安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3)。所有桌面安装包均已内置 `memory-hub-hook` 辅助程序。Linux 包在 Ubuntu 24.04 上验证。
+安装前请核对 [Release 中的 SHA-256 校验文件](https://github.com/jz35/Memory-Hub/releases/tag/v0.8.0)。所有桌面安装包均已内置 `memory-hub-hook` 辅助程序。Linux 包在 Ubuntu 24.04 上验证。
 
 ## 接入自己的项目
 

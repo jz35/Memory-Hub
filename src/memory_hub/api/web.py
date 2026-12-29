@@ -149,7 +149,8 @@ def routes(slot, config, sessions, action):
                                         for pid, enabled in store.collaboration.enabled_policies().items()},
                       'defaults': {'codex_root': str(config.codex_root),
                                    'cursor_root': str(config.cursor_root),
-                                   'claude_root': str(config.claude_root)},
+                                   'claude_root': str(config.claude_root),
+                                   'antigravity_root': str(config.antigravity_root)},
                       'auto': {'roots': config.auto_roots, 'include_history': config.auto_history,
                                'projects': runtime.scout.auto_projects()},
                       'version': __version__}
@@ -285,9 +286,15 @@ def routes(slot, config, sessions, action):
     def messages(request):
         p = request.query_params
         runtime = require_runtime(slot)
+        raw_roles = p.get('roles')
+        roles = (
+            tuple(part.strip() for part in raw_roles.split(',') if part.strip())
+            if raw_roles is not None and raw_roles != ''
+            else None
+        )
         with runtime.store.lock:
             result = runtime.store.read_conversation(p['project_id'], p['session_id'],
-                                                      cursor=p.get('cursor'), max_chars=12000)
+                                                      cursor=p.get('cursor'), max_chars=12000, roles=roles)
             result['archived'] = runtime.store.archives.conversation_archived(p['project_id'], p['session_id'])
         return JSONResponse(result)
 

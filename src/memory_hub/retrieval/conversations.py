@@ -74,10 +74,28 @@ class Conversations:
         }
 
     def read(
-        self, project_id, session_id, cursor=None, limit=30, max_chars=12000, around_message_id=None
+        self,
+        project_id,
+        session_id,
+        cursor=None,
+        limit=30,
+        max_chars=12000,
+        around_message_id=None,
+        roles=None,
     ):
         self.store.projects.require(project_id)
-        scope = f"read:{project_id}:{session_id}:{around_message_id}"
+        role_filter = None
+        if roles is not None:
+            if isinstance(roles, (str, bytes)):
+                raise ValueError("roles must be a non-empty subset of user, assistant, tool")
+            role_filter = tuple(sorted(set(roles)))
+            if not role_filter or not all(role in ("user", "assistant", "tool") for role in role_filter):
+                raise ValueError("roles must be a non-empty subset of user, assistant, tool")
+        scope = (
+            f"read:{project_id}:{session_id}:{around_message_id}"
+            if role_filter is None
+            else f"read:{project_id}:{session_id}:{around_message_id}:roles={','.join(role_filter)}"
+        )
         state = unpack(cursor, scope) if cursor else {}
         snapshot = state.get(
             "snapshot", self.store.db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
@@ -87,6 +105,8 @@ class Conversations:
         source = "FROM messages m LEFT JOIN sync_message_metadata sm ON sm.local_id=m.id "
         scope_sql = "WHERE m.project_id=? AND m.session_id=? AND m.seq<=? "
         args = [project_id, session_id, snapshot]
+        role_sql = f"AND m.role IN ({','.join('?' for _ in role_filter)}) " if role_filter else ""
+        role_args = list(role_filter) if role_filter else []
         start = 0
         if around_message_id:
             anchor = self.store.db.execute(
@@ -96,18 +116,21 @@ class Conversations:
             if not anchor:
                 raise ValueError("message not found in this conversation/project")
             prior = self.store.db.execute(
-                "SELECT " + source_order + " AS read_order " + source + scope_sql
+                "SELECT " + source_order + " AS read_order " + source + scope_sql + role_sql
                 + "AND " + source_order + "<=? ORDER BY read_order DESC LIMIT 4",
-                [*args, anchor[0]],
+                [*args, *role_args, anchor[0]],
             ).fetchall()
-            start = prior[-1][0]
+            start = prior[-1][0] if prior else anchor[0]
         rows = self.store.db.execute(
-            "SELECT m.*," + source_order + " AS read_order " + source + scope_sql
+            "SELECT m.*," + source_order + " AS read_order " + source + scope_sql + role_sql
             + "AND " + source_order + ">=? ORDER BY read_order,m.id LIMIT 101",
-            [*args, max(start, state.get("after", 0))],
+            [*args, *role_args, max(start, state.get("after", 0))],
         ).fetchall()
         if not rows and not cursor:
-            raise ValueError("conversation not found in this project")
+            if not role_filter or not self.store.db.execute(
+                "SELECT 1 FROM messages m " + scope_sql + "LIMIT 1", args
+            ).fetchone():
+                raise ValueError("conversation not found in this project")
         return self.store._page(rows, scope, cursor, limit, max_chars, snapshot=snapshot, order_key="read_order")
 
     def topic_context(self, project_id, topic_id, query=None, max_chars=12000, cursor=None):

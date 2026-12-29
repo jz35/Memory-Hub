@@ -145,9 +145,29 @@ class IntegrationManager:
         return selected
 
     @staticmethod
-    def checked_path(root, relative):
-        path = root / relative
-        if path.is_symlink() or not path.resolve().is_relative_to(root):
+    def checked_path(root, relative, *, allow_top_dir_redirect=False):
+        rel = Path(relative)
+        if rel.is_absolute() or '..' in rel.parts:
+            raise ValueError('configuration path escapes the project')
+        path = root / rel
+        if path.is_symlink():
+            raise ValueError('configuration path escapes the project')
+        if allow_top_dir_redirect and len(rel.parts) >= 2:
+            top = root / rel.parts[0]
+            if top.exists():
+                if not top.is_dir():
+                    raise ValueError('configuration path escapes the project')
+                top_resolved = top.resolve()
+                resolved = path.resolve()
+                if not resolved.is_relative_to(top_resolved):
+                    raise ValueError('configuration path escapes the project')
+                cur = top
+                for part in rel.parts[1:]:
+                    cur = cur / part
+                    if cur.is_symlink() or (cur.exists() and not cur.resolve().is_relative_to(top_resolved)):
+                        raise ValueError('configuration path escapes the project')
+                return resolved
+        if not path.resolve().is_relative_to(root):
             raise ValueError('configuration path escapes the project')
         return path
 
@@ -166,22 +186,22 @@ class IntegrationManager:
         return self.root(plan['project_id'], plan['root'])
 
     def preview(self, project_id, tool, root=None):
-        if tool not in ('codex', 'cursor'):
+        if tool not in ('codex', 'cursor', 'antigravity'):
             raise ValueError('unsupported tool')
         return self._preview(project_id, tool, self.root(project_id, root))
 
     def preview_global(self, tool):
-        if tool not in ('codex', 'cursor'):
+        if tool not in ('codex', 'cursor', 'antigravity'):
             raise ValueError('unsupported tool')
         return self._preview(None, tool, self.home_root())
 
     def preview_hooks(self, project_id, tool, root=None, mode=None):
-        if tool not in ('codex', 'claude', 'cursor'):
+        if tool not in ('codex', 'claude', 'cursor', 'antigravity'):
             raise ValueError('unsupported hook tool')
         return self._preview_hooks(project_id, tool, self.root(project_id, root), mode=mode)
 
     def preview_global_hooks(self, tool, mode=None):
-        if tool not in ('codex', 'claude', 'cursor'):
+        if tool not in ('codex', 'claude', 'cursor', 'antigravity'):
             raise ValueError('unsupported hook tool')
         return self._preview_hooks(None, tool, self.home_root(), mode=mode)
 
@@ -220,9 +240,18 @@ class IntegrationManager:
         return False
 
     def _merge_hooks_config(self, before_text, tool, command):
-        data = json.loads(before_text or '{}')
+        raw_text = (before_text or '').strip()
+        data = json.loads(raw_text or '{}')
         if not isinstance(data, dict):
             raise ValueError('invalid hook configuration object')
+        if tool == 'antigravity':
+            handler = {'type': 'command', 'command': command, 'timeout': 5}
+            data['memory-hub'] = {
+                'SessionStart': [dict(handler)],
+                'PreInvocation': [dict(handler)],
+                'Stop': [dict(handler)],
+            }
+            return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
         hooks = data.get('hooks')
         if hooks is None:
             hooks = {}
@@ -249,12 +278,15 @@ class IntegrationManager:
         return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
 
     def _preview_hooks(self, project_id, tool, root, mode=None):
-        config_rel = {
-            'codex': '.codex/hooks.json',
-            'claude': '.claude/settings.json',
-            'cursor': '.cursor/hooks.json',
-        }[tool]
-        path = self.checked_path(root, config_rel)
+        if tool == 'antigravity':
+            config_rel = '.gemini/config/hooks.json' if project_id is None else '.agents/hooks.json'
+        else:
+            config_rel = {
+                'codex': '.codex/hooks.json',
+                'claude': '.claude/settings.json',
+                'cursor': '.cursor/hooks.json',
+            }[tool]
+        path = self.checked_path(root, config_rel, allow_top_dir_redirect=(project_id is None))
         if path.exists() and path.stat().st_size > 1024 * 1024:
             raise ValueError('configuration file exceeds size budget')
         before_text = path.read_bytes().decode('utf-8') if path.exists() else None
@@ -309,6 +341,7 @@ class IntegrationManager:
                 'AI 自述完成只作为历史声明；仅有可核对的运行结果才写成执行证据，历史测试结果不代表当前版本通过。\n'
                 '5. 按需整理交接：当前目标、已确认决定、已有执行证据、待办或阻塞、冲突或未知。'
                 '每条来自历史的结论附消息 ID、原始消息的来源工具（Codex 或 Cursor）和消息时间。'
+                '（同样适用于 Claude Code 与 Antigravity 等已接入来源。）'
                 '来源工具从检索结果的 tool 字段或 session_id 的工具前缀核对；'
                 'search_context、read_conversation 是检索接口，不能替代原始来源工具。'
                 '无法核对原始来源时写来源未知；转述要区分记录工具与被转述者。区分当前用户指示与历史事实；'
@@ -336,26 +369,55 @@ class IntegrationManager:
                 '已完成事项、待办和涉及文件；恢复任务时优先用 get_task_context 读取最新语义检查点与自动检查点。\n')
 
     def _preview(self, project_id, tool, project):
-        config_path = '.cursor/mcp.json' if tool == 'cursor' else '.codex/config.toml'
-        skill_path = ('.cursor/skills' if tool == 'cursor' else '.agents/skills') + '/memory-hub-recall/SKILL.md'
+        if tool == 'antigravity' and project_id is not None:
+            skill_path = '.agents/skills/memory-hub-recall/SKILL.md'
+            relatives = [skill_path]
+            before = {}
+            path = self.checked_path(project, skill_path, allow_top_dir_redirect=False)
+            if path.exists() and path.stat().st_size > 1024 * 1024:
+                raise ValueError('configuration file exceeds size budget')
+            before[skill_path] = path.read_bytes().decode('utf-8') if path.exists() else None
+            after = {skill_path: self.skill(project_id)}
+            plan = {'id': str(uuid4()), 'project_id': project_id, 'tool': tool, 'root': str(project),
+                    'root_identity': f'{project.stat().st_dev}:{project.stat().st_ino}',
+                    'before': before, 'after': after, 'expires': time.time() + 300}
+            self.plans = {k: v for k, v in self.plans.items() if v['expires'] > time.time()}
+            if len(self.plans) >= 100:
+                raise ValueError('too many pending previews; apply or wait for expiry')
+            self.plans[plan['id']] = plan
+            return {'id': plan['id'], 'root': str(project), 'files': [
+                {'path': skill_path, 'changed': before[skill_path] != after[skill_path],
+                 'content': after[skill_path]}],
+                'note': 'Installs the project Recall Skill for Antigravity. Configure MCP globally under Settings -> Discovery & tools if not yet configured.'}
+
+        if tool == 'antigravity':
+            config_path = '.gemini/config/mcp_config.json'
+            skill_path = '.gemini/config/skills/memory-hub-recall/SKILL.md'
+        elif tool == 'cursor':
+            config_path = '.cursor/mcp.json'
+            skill_path = '.cursor/skills/memory-hub-recall/SKILL.md'
+        else:
+            config_path = '.codex/config.toml'
+            skill_path = '.agents/skills/memory-hub-recall/SKILL.md'
         relatives = [config_path, skill_path] + (['.gitignore'] if project_id else [])
         before = {}
         for relative in relatives:
-            path = self.checked_path(project, relative)
+            path = self.checked_path(project, relative, allow_top_dir_redirect=(project_id is None))
             if path.exists() and path.stat().st_size > 1024 * 1024:
                 raise ValueError('configuration file exceeds size budget')
             before[relative] = path.read_bytes().decode('utf-8') if path.exists() else None
         url = f'http://127.0.0.1:{self.config.port}/mcp'
         server = {'url': url, 'http_headers': {'Authorization': 'Bearer ' + self.config.read_token}}
         try:
-            if tool == 'cursor':
-                data = json.loads(before[config_path] or '{}')
+            if tool in ('cursor', 'antigravity'):
+                raw_json = (before[config_path] or '').strip()
+                data = json.loads(raw_json or '{}')
                 if not isinstance(data, dict) or not isinstance(data.get('mcpServers', {}), dict):
                     raise ValueError('invalid mcpServers object')
                 entry = {'url': url, 'headers': server['http_headers']}
                 if data.get('mcpServers', {}).get('memory-hub') == entry:
                     config_text = before[config_path]
-                elif 'mcpServers' in data and 'memory-hub' not in data['mcpServers']:
+                elif raw_json and 'mcpServers' in data and 'memory-hub' not in data['mcpServers']:
                     config_text = insert_server(before[config_path], 'memory-hub', entry)
                 else:
                     data.setdefault('mcpServers', {})['memory-hub'] = entry
@@ -410,7 +472,7 @@ class IntegrationManager:
         if f'{root.stat().st_dev}:{root.stat().st_ino}' != plan['root_identity']:
             raise ValueError('project directory identity changed; preview again')
         for relative, expected in plan[side].items():
-            path = self.checked_path(root, relative)
+            path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
             actual = path.read_bytes().decode('utf-8') if path.exists() else None
             if digest(actual) != digest(expected):
                 raise ValueError('configuration changed; preview again or resolve user edits first')
@@ -434,7 +496,7 @@ class IntegrationManager:
             for relative, content in plan['after'].items():
                 if f'{root.stat().st_dev}:{root.stat().st_ino}' != plan['root_identity']:
                     raise ValueError('project directory identity changed during apply')
-                path = self.checked_path(root, relative)
+                path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 current = path.read_bytes().decode('utf-8') if path.exists() else None
                 if current != plan['before'][relative]:
                     raise ValueError('configuration changed during apply')
@@ -445,7 +507,7 @@ class IntegrationManager:
             self.write(journal_path, json.dumps(journal, ensure_ascii=False))
         except Exception:
             for relative in reversed(written):
-                path = self.checked_path(root, relative)
+                path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 if path.read_bytes().decode('utf-8') == plan['after'][relative]:
                     self.write(path, plan['before'][relative])
             journal['status'] = 'rolled_back'
@@ -470,7 +532,7 @@ class IntegrationManager:
             for relative, content in plan['before'].items():
                 if f'{root.stat().st_dev}:{root.stat().st_ino}' != plan['root_identity']:
                     raise ValueError('project directory identity changed during restore')
-                current_path = self.checked_path(root, relative)
+                current_path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 current = current_path.read_bytes().decode('utf-8') if current_path.exists() else None
                 if current != plan['after'][relative]:
                     raise ValueError('configuration changed during restore')
@@ -481,7 +543,7 @@ class IntegrationManager:
             self.write(path, json.dumps(plan, ensure_ascii=False))
         except Exception:
             for relative in reversed(written):
-                current_path = self.checked_path(root, relative)
+                current_path = self.checked_path(root, relative, allow_top_dir_redirect=(plan['project_id'] is None))
                 current = current_path.read_bytes().decode('utf-8') if current_path.exists() else None
                 if current == plan['before'][relative]:
                     self.write(current_path, plan['after'][relative])

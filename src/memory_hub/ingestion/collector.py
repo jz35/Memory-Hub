@@ -16,6 +16,7 @@ from ..modules.agents.public import (
     SessionRef,
     checkpoint_from_legacy_dict,
     checkpoint_to_legacy_dict,
+    lookup_antigravity_summary,
 )
 from .adapters import CURSOR_PARSER_VERSION, parse_claude_record, parse_cursor_text, parse_custom_record, parse_record
 from .codex_archive import (
@@ -365,7 +366,7 @@ class Collector:
         return path, False
 
     def _sync_antigravity(self, source, path, *, cp_cache=None):
-        root = self._resolve_root(source.path)
+        root = self._resolve_root(source.authorized_root or source.path)
         if root.is_file():
             root = root.parent
         resolved_str = str(path) if (cp_cache is not None and path.is_absolute() and not source.authorized_root) else str(path.resolve())
@@ -373,15 +374,6 @@ class Collector:
         cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
         adapter = AntigravityCaptureAdapter()
         ad_source = AdapterSource(agent_id="antigravity", path=str(root))
-        stat = path.stat()
-        if cp.get("size") == stat.st_size and cp.get("mtime") == stat.st_mtime_ns:
-            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
-            return False
-        hint = adapter.resolve(ad_source, SessionRef("antigravity", key, str(path), "", str(path)))
-        if hint.confidence == "exact" and source.project_id:
-            if not any(p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()):
-                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
-                return False
         # Derive stable conversation ID skipping .system_generated/logs segments.
         cur = path.parent
         native_sid = cur.name
@@ -390,6 +382,20 @@ class Collector:
                 native_sid = cur.name
                 break
             cur = cur.parent
+        _summary_paths, parent_id, summary_db_mtime = lookup_antigravity_summary(root, native_sid)
+        stat = path.stat()
+        if (
+            cp.get("size") == stat.st_size
+            and cp.get("mtime") == stat.st_mtime_ns
+            and (cp.get("confidence") == "exact" or cp.get("summary_db_mtime") == summary_db_mtime)
+        ):
+            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            return False
+        hint = adapter.resolve(ad_source, SessionRef("antigravity", key, str(path), "", str(path)))
+        if hint.confidence == "exact" and source.project_id:
+            if not any(p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()):
+                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                return False
         session_ref = SessionRef("antigravity", key, str(path), native_sid, str(path), hint=hint)
         legacy_cp = checkpoint_from_legacy_dict(key, "antigravity", cp) if cp else None
         batch = adapter.read(ad_source, session_ref, legacy_cp)
@@ -397,7 +403,12 @@ class Collector:
         finished = bool(batch.candidate_checkpoint.cursor.get("finished"))
         if finished:
             new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+        if summary_db_mtime is not None:
+            new_cp["summary_db_mtime"] = summary_db_mtime
+        new_cp["confidence"] = hint.confidence
         with self.store.transaction():
+            if parent_id and hint.confidence == "exact":
+                self.store.note_session("antigravity", native_sid, kind="subagent", parent_session=parent_id)
             route_cache = {}
             for ev in batch.events:
                 event = Event(
@@ -763,7 +774,7 @@ class Collector:
 
     @staticmethod
     def _valid_source_cwd(source, cwd):
-        shared_builtin = source.authorized_root and source.tool in ('codex', 'claude')
+        shared_builtin = source.authorized_root and source.tool in ('codex', 'claude', 'antigravity')
         shared_custom = source.custom_spec and source.custom_spec['source']['routing'] == 'cwd'
         return not (shared_builtin or shared_custom) or (isinstance(cwd, str) and absolute_cwd(cwd))
 

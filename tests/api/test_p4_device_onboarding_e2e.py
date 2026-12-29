@@ -101,8 +101,10 @@ def test_device_source_multi_project_restart_unassigned_and_revocation(tmp_path)
         assert set(caps_a["codex"]["capabilities"]) == {"capture", "recall", "handoff", "execute", "review"}
         assert caps_a["codex"]["capabilities"]["capture"]["effective"] is True
         assert caps_a["codex"]["capabilities"]["execute"]["reason"] == "collaboration_disabled"
-        assert caps_a["antigravity"]["experimental"] is True
-        assert caps_a["antigravity"]["capabilities"]["capture"]["reason"] == "experimental"
+        assert caps_a["antigravity"]["experimental"] is False
+        assert caps_a["antigravity"]["capabilities"]["capture"]["reason"] == "source_not_configured"
+        assert caps_a["antigravity"]["capabilities"]["recall"]["effective"] is True
+        assert caps_a["antigravity"]["capabilities"]["handoff"]["effective"] is True
 
         caps_p = {row["agent_id"]: row for row in state["agent_capabilities"][pp]}
         assert caps_p["codex"]["capabilities"]["capture"]["reason"] == "project_paused"

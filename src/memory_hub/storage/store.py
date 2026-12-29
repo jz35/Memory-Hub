@@ -197,10 +197,10 @@ class HubStore:
         )
 
     def read_conversation(
-        self, project_id, session_id, cursor=None, limit=30, max_chars=12000, around_message_id=None
+        self, project_id, session_id, cursor=None, limit=30, max_chars=12000, around_message_id=None, roles=None
     ):
         return self.conversations.read(
-            project_id, session_id, cursor, limit, max_chars, around_message_id
+            project_id, session_id, cursor, limit, max_chars, around_message_id, roles=roles
         )
 
     def search_context(self, *args, **kwargs):

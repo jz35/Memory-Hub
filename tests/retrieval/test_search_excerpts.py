@@ -256,3 +256,44 @@ def test_cached_topic_pages_follow_unlink_rollback_and_project_pause(hub, extern
     finally:
         if external:
             writer.close()
+
+
+def test_read_conversation_filters_roles_and_skips_tool_only_pages(hub):
+    store, project = hub
+    other = store.create_project("B", [])
+    store.add_message(project, "mixed", "codex", "u1", "user", "first question", source="fixture", position=0)
+    for i in range(45):
+        store.add_message(project, "mixed", "codex", f"t-mid-{i}", "tool", f"tool-output-{i} " * 80,
+                          source="fixture", position=1 + i)
+    store.add_message(project, "mixed", "codex", "a1", "assistant", "first answer", source="fixture", position=50)
+    for i in range(40):
+        store.add_message(project, "mixed", "codex", f"t-end-{i}", "tool", f"trailing-tool-{i} " * 80,
+                          source="fixture", position=60 + i)
+    store.add_message(project, "tool-only", "codex", "only-t", "tool", "raw tool log", source="fixture", position=0)
+    store.add_message(other, "foreign", "codex", "f-u", "user", "private", source="fixture", position=0)
+
+    filtered = store.read_conversation(project, "codex:mixed", roles=("user", "assistant"), max_chars=512)
+    assert [(m["role"], m["text"]) for m in filtered["items"]] == [
+        ("user", "first question"),
+        ("assistant", "first answer"),
+    ]
+    assert filtered["next_cursor"] is None
+
+    unfiltered = store.read_conversation(project, "codex:mixed", max_chars=512)
+    assert unfiltered["next_cursor"] is not None
+    with pytest.raises(ValueError, match="cursor"):
+        store.read_conversation(project, "codex:mixed", cursor=unfiltered["next_cursor"],
+                                roles=("user", "assistant"), max_chars=512)
+    with pytest.raises(ValueError, match="roles"):
+        store.read_conversation(project, "codex:mixed", roles=("system",))
+    with pytest.raises(ValueError, match="roles"):
+        store.read_conversation(project, "codex:mixed", roles="user")
+    with pytest.raises(ValueError, match="roles"):
+        store.read_conversation(project, "codex:mixed", roles=())
+
+    empty = store.read_conversation(project, "codex:tool-only", roles=("user", "assistant"))
+    assert empty["items"] == [] and empty["next_cursor"] is None
+
+    with pytest.raises(ValueError, match="conversation not found"):
+        store.read_conversation(project, "codex:foreign", roles=("user", "assistant"))
+

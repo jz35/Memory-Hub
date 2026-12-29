@@ -6,11 +6,10 @@ from .builtin_capture import ClaudeCaptureAdapter, CodexCaptureAdapter, CursorCa
 
 
 def build_default_agent_registry(*, include_experimental: bool = True) -> AgentRegistry:
-    """Create an AgentRegistry pre-populated with Codex, Claude Code, Cursor, and optional Antigravity."""
+    """Create an AgentRegistry pre-populated with Codex, Claude Code, Cursor, and Antigravity."""
     registry = AgentRegistry()
     registry.register_capture(CodexCaptureAdapter())
     registry.register_capture(ClaudeCaptureAdapter())
     registry.register_capture(CursorCaptureAdapter())
-    if include_experimental:
-        registry.register_capture(AntigravityCaptureAdapter())
+    registry.register_capture(AntigravityCaptureAdapter())
     return registry

@@ -4,7 +4,7 @@ import json
 from uuid import uuid4
 
 from ..common import utcnow
-from ..models import SESSION_TOOLS
+from ..models import CAPTURE_TOOLS
 from .cursors import pack, unpack
 from .sanitize import sanitize
 
@@ -40,10 +40,10 @@ class Handoffs:
         summary = _text(summary, "summary", 8000)
         next_steps = _entries(next_steps, "next_steps", 20, 1000)
         files = _entries(files, "files", 100, 512)
-        if to_tool not in SESSION_TOOLS:
-            raise ValueError("to_tool must be codex, cursor or claude")
-        if from_tool is not None and from_tool not in SESSION_TOOLS:
-            raise ValueError("from_tool must be codex, cursor or claude")
+        if to_tool not in CAPTURE_TOOLS:
+            raise ValueError("to_tool must be codex, cursor, claude or antigravity")
+        if from_tool is not None and from_tool not in CAPTURE_TOOLS:
+            raise ValueError("from_tool must be codex, cursor, claude or antigravity")
         with self.store.transaction():
             self.store.projects.require(project_id)
             if topic_id is not None:

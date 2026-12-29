@@ -7,6 +7,7 @@ import {version as appVersion} from '../package.json';
 import {api, date, params, setCsrf} from './api/client';
 import type {AppearanceTheme, ArchiveFilter, AutoOnboardingResult, AutoOnboardingState, BuiltInAgent, Conversation,
   ConversationPage, HubState, Installation, Message, Preview, Project, Topic, TopicPage} from './api/types';
+import {AgentIcon} from './components/AgentIcon';
 import {Icon} from './components/Icon';
 import {RenameDialog} from './components/RenameDialog';
 import {RowActions} from './components/RowActions';
@@ -26,6 +27,15 @@ function appearance(value: unknown): AppearanceTheme {
   return value === 'dark' || value === 'system' ? value : 'light';
 }
 
+function initialFontSize(): number {
+  const stored = Number(localStorage.getItem('reading-size-px'));
+  if (Number.isFinite(stored) && stored >= 14 && stored <= 22) return Math.round(stored);
+  const legacy = localStorage.getItem('reading-size');
+  if (legacy === 'small') return 14;
+  if (legacy === 'large') return 18;
+  return 16;
+}
+
 export function App() {
   const [auth, setAuth] = useState<'loading' | 'ready' | 'locked'>('loading');
   const [index, setIndex] = useState<Pick<Project, 'id' | 'name' | 'archived'>[]>([]);
@@ -38,6 +48,10 @@ export function App() {
   const detectingAgents = useRef(new Set<string>());
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [preferences, setPreferences] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [fontSize, setFontSize] = useState<number>(initialFontSize);
+  const [outlineOpen, setOutlineOpen] = useState<boolean>(() => localStorage.getItem('outline') !== 'off');
+  const pendingFocusImport = useRef(false);
   const {language, changeLanguage} = useLanguage();
   const pendingSource = useRef<{projectId:string; conversation:Conversation} | null>(null);
   const [section, setSection] = useState('conversations');
@@ -55,10 +69,17 @@ export function App() {
   const [archiveVersion, setArchiveVersion] = useState(0);
   const [pinVersion, setPinVersion] = useState(0);
   const list = useListGeneration();
-  const reader = useGeneration();
+  const readerSession = useGeneration();
+  const readerAppend = useGeneration();
+  const readerScopeRef = useRef('');
+  const loadedPagesRef = useRef(0);
+  const desiredPagesRef = useRef(1);
+  const loadingMoreRef = useRef(false);
   const [session, setSession] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [create, setCreate] = useState(false);
   const [projectPath, setProjectPath] = useState('');
@@ -162,6 +183,33 @@ export function App() {
     }
   };
   const act = (body: unknown) => api<Record<string, unknown>>('action', body);
+  const changeFontSize = useCallback((next: number) => {
+    const clamped = Math.max(14, Math.min(22, Math.round(next)));
+    setFontSize(clamped);
+    localStorage.setItem('reading-size-px', String(clamped));
+  }, []);
+  const toggleOutline = useCallback((next?: boolean) => {
+    setOutlineOpen(current => {
+      const value = typeof next === 'boolean' ? next : !current;
+      localStorage.setItem('outline', value ? 'on' : 'off');
+      return value;
+    });
+  }, []);
+  const openAddAgent = () => {
+    if (!selected) return;
+    pendingFocusImport.current = true;
+    setSection('tools');
+  };
+  useEffect(() => {
+    if (section !== 'tools' || !pendingFocusImport.current) return;
+    pendingFocusImport.current = false;
+    const frame = requestAnimationFrame(() => {
+      const area = document.querySelector<HTMLTextAreaElement>('.agent-source-import form textarea');
+      area?.scrollIntoView({behavior: 'smooth', block: 'center'});
+      area?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [section, projectId]);
   const changeTheme = async (next: AppearanceTheme) => {
     if (savingTheme || next === theme) return;
     const previous = theme;
@@ -300,31 +348,76 @@ export function App() {
     return () => {active = false;};
   }, [projectId, selected?.enabled, revision, selected?.content_version]);
   useEffect(() => {
-    reader.bump();
-    setMessages([]); setCursor(null);
-    if (!session) return;
+    const scope = session ? projectId + ':' + session.id : '';
+    const scopeChanged = scope !== readerScopeRef.current;
+    if (scopeChanged) {
+      readerScopeRef.current = scope;
+      readerSession.bump();
+      readerAppend.bump();
+      loadedPagesRef.current = 0;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setMessages([]);
+      setCursor(null);
+    }
+    if (!session) {
+      setLoadingMessages(false);
+      return;
+    }
     let active = true;
-    const scope = projectId + ':' + session.id;
+    const sessionToken = readerSession.token();
+    const pagesKey = 'reader-pages:' + scope;
+    const storedPages = Math.max(1, Math.min(Number(localStorage.getItem(pagesKey)) || 1, 200));
+    if (scopeChanged) {
+      desiredPagesRef.current = storedPages;
+      setLoadingMessages(true);
+    } else {
+      desiredPagesRef.current = Math.max(desiredPagesRef.current, loadedPagesRef.current, storedPages);
+    }
     const load = async () => {
-      const request = (cursor: string) => api<{items: Message[]; next_cursor: string | null; archived: boolean}>(
-        'messages?' + params({project_id: projectId, session_id: session.id, ...(cursor ? {cursor} : {})}));
+      const request = (nextCursor: string) => api<{items: Message[]; next_cursor: string | null; archived: boolean}>(
+        'messages?' + params({
+          project_id: projectId,
+          session_id: session.id,
+          roles: 'user,assistant',
+          ...(nextCursor ? {cursor: nextCursor} : {}),
+        }));
       const result = await request('');
-      const pages = Number(localStorage.getItem('reader-pages:' + scope)) || 1;
-      for (let page = 1; active && page < Math.min(pages, 40) && result.next_cursor; page++) {
+      let pagesLoaded = 1;
+      while (active && readerSession.matches(sessionToken) && pagesLoaded < desiredPagesRef.current && result.next_cursor) {
         const next = await request(result.next_cursor);
         result.items.push(...next.items);
         result.next_cursor = next.next_cursor;
+        pagesLoaded += 1;
       }
-      return result;
+      return {...result, pagesLoaded};
     };
     void load().then(result => {
-      if (active) {
-        setMessages(result.items); setCursor(result.next_cursor);
+      if (active && readerSession.matches(sessionToken)) {
+        readerAppend.bump();
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+        loadedPagesRef.current = result.pagesLoaded;
+        if (!result.next_cursor) {
+          desiredPagesRef.current = result.pagesLoaded;
+          if (result.pagesLoaded < storedPages) localStorage.setItem(pagesKey, String(result.pagesLoaded));
+        } else {
+          desiredPagesRef.current = Math.max(desiredPagesRef.current, result.pagesLoaded);
+          if (result.pagesLoaded > storedPages) localStorage.setItem(pagesKey, String(result.pagesLoaded));
+        }
+        setMessages(result.items);
+        setCursor(result.next_cursor);
+        setLoadingMessages(false);
         setSession(current => current?.id === session.id && current.archived !== result.archived
           ? {...current, archived: result.archived} : current);
       }
-    }).catch(reason => {if (active) setError(reason.message);});
-    return () => {active = false; reader.bump();};
+    }).catch(reason => {
+      if (active && readerSession.matches(sessionToken)) {
+        setLoadingMessages(false);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    });
+    return () => {active = false;};
   }, [session?.id, projectId, selected?.content_version]);
   useEffect(() => {
     if (cursorProject.current !== projectId) {
@@ -369,18 +462,42 @@ export function App() {
     finally {setBusy(false);}
   };
   const moreMessages = async () => {
-    if (!session || !cursor) return;
-    const generation = reader.token();
-    setBusy(true); setError('');
+    if (!session || !cursor || loadingMoreRef.current) return;
+    const sessionToken = readerSession.token();
+    const appendToken = readerAppend.token();
+    const targetProjectId = projectId;
+    const targetSessionId = session.id;
+    const pagesKey = 'reader-pages:' + targetProjectId + ':' + targetSessionId;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setError('');
+    desiredPagesRef.current = Math.max(desiredPagesRef.current, loadedPagesRef.current) + 1;
     try {
-      const result = await api<{items: Message[]; next_cursor: string | null}>('messages?' + params({project_id: projectId, session_id: session.id, cursor}));
-      if (reader.matches(generation)) {
-        const key = 'reader-pages:' + projectId + ':' + session.id;
-        localStorage.setItem(key, String((Number(localStorage.getItem(key)) || 1) + 1));
-        setMessages(items => [...items, ...result.items]); setCursor(result.next_cursor);
+      const result = await api<{items: Message[]; next_cursor: string | null}>('messages?' + params({
+        project_id: targetProjectId,
+        session_id: targetSessionId,
+        roles: 'user,assistant',
+        cursor,
+      }));
+      if (readerSession.matches(sessionToken) && readerAppend.matches(appendToken)) {
+        const nextPages = loadedPagesRef.current + 1;
+        loadedPagesRef.current = nextPages;
+        desiredPagesRef.current = Math.max(desiredPagesRef.current, nextPages);
+        localStorage.setItem(pagesKey, String(nextPages));
+        setMessages(items => [...items, ...result.items]);
+        setCursor(result.next_cursor);
       }
-    } catch (reason) {if (reader.matches(generation)) setError(String(reason));}
-    finally {setBusy(false);}
+    } catch (reason) {
+      if (readerSession.matches(sessionToken) && readerAppend.matches(appendToken)) {
+        desiredPagesRef.current = Math.max(1, loadedPagesRef.current);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    } finally {
+      if (readerSession.matches(sessionToken) && readerAppend.matches(appendToken)) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
   };
   const download = async () => {
     const data = await act({action: 'export', project_id: projectId});
@@ -411,7 +528,7 @@ export function App() {
       {label: project.archived ? t("取消归档", "Unarchive") : t("归档", "Archive"), disabled: busy, run: () => changeProjectArchive(project)},
     ]}><button aria-current={current ? 'true' : undefined}
       className={'project-item' + (current ? ' active' : '')} onClick={() => {chooseProject(project.id);}}>
-      <span className="project-initial">{project.name.slice(0, 1).toUpperCase()}</span>
+      <span className="project-folder-icon" aria-hidden="true"><Icon name="folder"/></span>
       <span>{project.name}{!project.enabled && <small>{t("已暂停", "Paused")}</small>}</span>
       {project.pinned && <span className="active-dot" title={t("已置顶", "Pinned")}/>}
     </button></RowActions>;
@@ -428,7 +545,7 @@ export function App() {
         <button key={project.id} aria-current={projectId === project.id || undefined}
           className={'project-item' + (projectId === project.id ? ' active' : '')}
           onClick={() => {chooseProject(project.id);}}>
-          <span className="project-initial">{project.name.slice(0, 1).toUpperCase()}</span>
+          <span className="project-folder-icon" aria-hidden="true"><Icon name="folder"/></span>
           <span>{project.name}</span>
         </button>)}
       </nav>
@@ -436,41 +553,78 @@ export function App() {
     <main className="workspace"><p role="status">{t("正在加载项目统计和设置…", "Loading project stats and settings…")}</p></main>
   </div>;
 
-  return <div className="shell">
+  const pausedSources = hub.discovery.filter(source => !source.enabled).length;
+  const activeReadingControls = section === 'conversations' && !!selected && !!session;
+  const showBackToChats = !!selected && ['tools', 'settings', 'tasks'].includes(section);
+  return <div className={'shell' + (sidebarOpen ? '' : ' sidebar-collapsed')}>
     <aside className="sidebar" inert={create}><a className="brand" href="/ui/"><span><Wordmark/></span></a>
-      <div className="project-heading"><button className="text-button" aria-expanded={projectsOpen} onClick={() => {showProjects(!projectsOpen);searchProjects('');}}>
-        {projectsOpen ? t('收起项目','Collapse') : t('全部项目','All projects')} ▾</button><button className="icon-button" aria-label={t("创建项目", "Create project")} title={t("创建项目", "Create project")} onClick={openCreate}><Icon name="plus"/></button></div>
+      <div className="project-heading"><button className="text-button project-toggle" aria-expanded={projectsOpen} onClick={() => {showProjects(!projectsOpen);searchProjects('');}}>
+        <span>{projectsOpen ? t('收起项目','Collapse') : t('全部项目','All projects')}</span><Icon name="chevronsUpDown"/></button><button className="icon-button" aria-label={t("创建项目", "Create project")} title={t("创建项目", "Create project")} onClick={openCreate}><Icon name="plus"/></button></div>
       <nav aria-label={t("项目", "Projects")}>
         {projectsOpen && <input type="search" placeholder={t('搜索项目','Find project')} value={projectQuery}
           onChange={e => searchProjects(e.target.value)}/>}
         {projectsOpen || !selected ? activeProjects.filter(p => p.name.toLowerCase().includes(projectQuery.toLowerCase())).map(projectButton) : projectButton(selected)}
         {archivedProjects.length > 0 && <button className="new-project global-settings"
           aria-expanded={showArchivedProjects} onClick={() => setShowArchivedProjects(value => !value)}>
-          {t("已归档项目", "Archived projects")} <small>{archivedProjects.length}</small>
+          <Icon name="folder"/>{t("已归档项目", "Archived projects")} <small className="count-muted">{archivedProjects.length}</small>
         </button>}
         {showArchivedProjects && archivedProjects.filter(p => projectsOpen || p.id !== projectId).map(projectButton)}
       </nav>
       {!hub?.projects.length && <p className="sidebar-empty">{t("创建项目后，在这里切换和查找对话。", "Create a project to browse and search conversations.")}</p>}
-      {selected && <div className="project-links">
-        <button className="button subtle" onClick={()=>setSection('tools')}>{t('工具接入','Tools')}</button>
-        <button className="button subtle" onClick={()=>setSection('settings')}>{t('项目设置','Project settings')}</button>
-      </div>}
+      {selected && <>
+        <div className="project-links">
+          <button className={'shortcut-btn' + (section === 'tools' ? ' selected' : '')} onClick={()=>setSection('tools')}><Icon name="plug"/><span>{t('工具接入','Tools')}</span></button>
+          <button className={'shortcut-btn' + (section === 'settings' ? ' selected' : '')} onClick={()=>setSection('settings')}><Icon name="sliders"/><span>{t('项目设置','Project settings')}</span></button>
+        </div>
+        <button className="add-agent-side" type="button" onClick={openAddAgent}><Icon name="plus"/>{t('添加 Agent', 'Add agent')}</button>
+      </>}
       <div className="chat-host" ref={setChatHost}/>
       <div className="sidebar-secondary">
-        <button className="new-project global-settings" onClick={()=>setSection('tasks')}>
-          <Icon name="sync"/>{t('任务中心','Task center')} {scanning || ''}
+        <button className={'new-project global-settings' + (section === 'tasks' ? ' selected' : '')} onClick={()=>setSection('tasks')}>
+          <Icon name="activity"/><span>{t('任务中心','Task center')}</span>{scanning > 0 && <strong className="count-pill">{scanning}</strong>}
         </button>
         <button className="new-project global-settings" aria-haspopup="dialog" onClick={() => {setPreview(null); setPreferences(true);}}>
-          <Icon name="settings"/>{t("设置", "Settings")}
+          <Icon name="settings"/><span>{t("设置", "Settings")}</span>
         </button>
       </div>
     </aside>
     <div className="workspace" inert={create}>
       <header className="topbar">
-        <h1 title={selected?.primary_path || undefined}>{selected?.name || t("项目工作区", "Workspace")}</h1>
-        <button disabled={pending.has("scan")} className="icon-button" title={t("补扫本机记录", "Rescan local history")} aria-label={t("补扫本机记录", "Rescan local history")}
-          onClick={() => void operate('scan', async () => {await act({action: 'scan'});}, t("已完成一次补扫", "Scan complete"))}><Icon name="sync"/></button>
+        <div className="topbar-left">
+          <button type="button" className="icon-button sidebar-collapse-btn" aria-pressed={!sidebarOpen}
+            aria-label={t("切换侧栏", "Toggle sidebar")} title={t("切换侧栏", "Toggle sidebar")}
+            onClick={() => setSidebarOpen(value => !value)}><Icon name="panelLeft"/></button>
+          <h1 title={selected?.primary_path || undefined}>{selected?.name || t("项目工作区", "Workspace")}</h1>
+          {selected && <span className="topbar-sep" aria-hidden="true"><Icon name="chevronRight"/></span>}
+          {selected && <nav className="tabs" aria-label={t("工作区页面", "Workspace pages")}>
+            {[['conversations', 'chat', t("项目对话", "Chats")], ['handoffs', 'handoff', t("交接", "Handoffs")], ['collaboration', 'columns', t("协作看板", "Board")]].map(([id, icon, text]) =>
+              <button key={id} aria-current={section === id ? 'page' : undefined} className={section === id ? 'selected' : ''}
+                onClick={() => {if (id === 'conversations' && topic) openTopic(''); else setSection(id); setPreview(null);}}>
+                <Icon name={icon}/>{text}
+              </button>)}
+          </nav>}
+        </div>
+        <div className="topbar-right">
+          {activeReadingControls && <div className="reader-topbar-controls">
+            <button type="button" className="icon-button" disabled={fontSize <= 14}
+              aria-label={t("减小字号", "Decrease font size")} title={t("减小字号", "Decrease font size")}
+              onClick={() => changeFontSize(fontSize - 1)}><Icon name="minus"/></button>
+            <span className="font-size-readout" aria-live="polite">{fontSize}</span>
+            <button type="button" className="icon-button" disabled={fontSize >= 22}
+              aria-label={t("增大字号", "Increase font size")} title={t("增大字号", "Increase font size")}
+              onClick={() => changeFontSize(fontSize + 1)}><Icon name="plus"/></button>
+            <span className="topbar-divider" aria-hidden="true"/>
+            <button type="button" className={'icon-button' + (outlineOpen ? ' is-active' : '')}
+              aria-pressed={outlineOpen} aria-label={t("切换对话目录", "Toggle outline")} title={t("切换对话目录", "Toggle outline")}
+              onClick={() => toggleOutline()}><Icon name="panelRight"/></button>
+          </div>}
+          {showBackToChats && <button type="button" className="button subtle topbar-back"
+            onClick={() => setSection('conversations')}><Icon name="chat"/><span>{t("返回对话", "Back to chats")}</span></button>}
+          <button disabled={pending.has("scan")} className="icon-button" title={t("补扫本机记录", "Rescan local history")} aria-label={t("补扫本机记录", "Rescan local history")}
+            onClick={() => void operate('scan', async () => {await act({action: 'scan'});}, t("已完成一次补扫", "Scan complete"))}><Icon name="sync"/></button>
+        </div>
       </header>
+      <div className="workspace-body">
       {error && <div className="banner error" role="alert"><strong>{t("操作未完成", "Action failed")}</strong><span>{error}</span><button onClick={() => setError('')}>{t("关闭", "Close")}</button></div>}
       {linkedTopic?.projectId === projectId && <div className="banner success" role="status">
         <span>{t("已关联到「", "Linked to “")}{linkedTopic.topic.name}」 · {linkedTopic.topic.session_count} {t("个会话", " chats")}</span>
@@ -478,27 +632,46 @@ export function App() {
         <button onClick={() => setLinkedTopic(null)}>{t("关闭", "Close")}</button>
       </div>}
       {notice && <div className="banner success" role="status">{notice}<button onClick={() => setNotice('')}>{t("关闭", "Close")}</button></div>}
-      {selected && <nav className="tabs" aria-label={t("工作区页面", "Workspace pages")}>
-        {[['conversations', 'chat', t("项目对话", "Chats")], ['handoffs', 'arrow', t("交接", "Handoffs")], ['collaboration', 'layers', t("协作看板", "Board")]].map(([id, icon, text]) =>
-          <button key={id} aria-current={section === id ? 'page' : undefined} className={section === id ? 'selected' : ''}
-            onClick={() => {if (id === 'conversations' && topic) openTopic(''); else setSection(id); setPreview(null);}}>
-            <Icon name={icon}/>{text}
-          </button>)}
-      </nav>}
-      {section === 'tasks' ? <section className="settings-page">
-        <h2>{t('任务中心','Task center')}</h2>
-        <p>{t('所有项目 · 暂停来源会停止后续采集。重启后保留进度和暂停状态。','All projects · Pausing stops future collection. Progress and pause state survive restarts.')}</p>
-        {!hub.discovery.length && <p>{t('暂无采集来源','No sources yet')}</p>}
-        {hub.discovery.map(item => <div className="source-row" key={item.id}>
-          <strong>{item.name || sessionToolLabels[item.tool] || item.tool}</strong>
-          <div><button className="text-button" onClick={()=>{chooseProject(item.project_id);setSection('tools');}}>
-            {hub.projects.find(p=>p.id===item.project_id)?.name}</button>
-            <small>{!item.enabled ? t('已暂停','Paused') : item.counts.pending ? t('待处理','Pending') : t('监听中','Watching')} · {scanProgress(item.counts)}</small>
-            <code>{item.root}</code></div>
-          <button className="button" disabled={pending.has(item.id)} onClick={()=>void operate(item.id,async()=>{
-            await api('discovery',{operation:'toggle',id:item.id,enabled:!item.enabled,background:true});
-          })}>{item.enabled?t('暂停','Pause'):t('继续','Resume')}</button>
-        </div>)}
+      {section === 'tasks' ? <section className="settings-page v4-page">
+        <div className="section-title">
+          <h2>{t('任务中心','Task center')}</h2>
+          <p>{t(`所有项目 · ${scanning} 个待处理，${pausedSources} 个已暂停 · 暂停来源会停止后续采集，重启后保留进度和暂停状态。`,
+            `All projects · ${scanning} pending, ${pausedSources} paused · Pausing stops future collection. Progress and pause state survive restarts.`)}</p>
+        </div>
+        <div className="section-bar">
+          <span>{t('采集任务', 'Collection tasks')}</span>
+          {selected && <button type="button" className="text-button" onClick={() => setSection('tools')}>
+            {t('管理来源', 'Manage sources')}<Icon name="chevronRight"/></button>}
+        </div>
+        {!hub.discovery.length && <p className="muted">{t('暂无采集来源','No sources yet')}</p>}
+        <div className="v4-list">
+        {hub.discovery.map(item => {
+          const total = Math.max(0, Object.values(item.counts).reduce((sum, count) => sum + count, 0) - (item.counts.baseline || 0));
+          const done = Math.max(0, total - (item.counts.pending || 0));
+          const ownerName = hub.projects.find(p => p.id === item.project_id)?.name;
+          return <div className="source-row v4-job" key={item.id}>
+            <AgentIcon tool={item.tool} label={item.name || sessionToolLabels[item.tool] || item.tool} size={26}/>
+            <div>
+              <div className="v4-job-head">
+                <strong>{item.name || sessionToolLabels[item.tool] || item.tool}</strong>
+                {ownerName && <button type="button" className="jump-link" onClick={()=>{chooseProject(item.project_id);setSection('tools');}}>
+                  {ownerName}<Icon name="chevronRight"/></button>}
+              </div>
+              <div className="v4-job-status">
+                <span className={!item.enabled ? '' : item.counts.pending ? 'tone-active' : 'tone-done'}>
+                  {!item.enabled ? t('已暂停','Paused') : item.counts.pending ? t('待处理','Pending') : t('监听中','Watching')}
+                </span>
+                {item.enabled && total > 0 && item.counts.pending > 0 && <progress max={total} value={done}/>}
+                <small>{scanProgress(item.counts)}</small>
+              </div>
+              <code>{item.root}</code>
+            </div>
+            <button className="button" disabled={pending.has(item.id)} onClick={()=>void operate(item.id,async()=>{
+              await api('discovery',{operation:'toggle',id:item.id,enabled:!item.enabled,background:true});
+            })}>{item.enabled ? <><Icon name="pause"/>{t('暂停','Pause')}</> : <><Icon name="play"/>{t('继续','Resume')}</>}</button>
+          </div>;
+        })}
+        </div>
       </section> : !selected && archivedProjects.length ? <section className="welcome">
         <h2>{t("当前没有未归档的项目", "No active projects")}</h2>
         <button className="button" onClick={() => setShowArchivedProjects(true)}>{t("查看已归档项目", "View archived projects")}</button>
@@ -522,19 +695,25 @@ export function App() {
           archiveVersion={archiveVersion} pinVersion={pinVersion} archiveChanged={refreshConversationList}
           includeSubagents={includeSubagents} setIncludeSubagents={value => {setSession(null); setIncludeSubagents(value);}}
           session={session} setSession={setSession} messages={messages} cursor={cursor} busy={busy}
+          loadingMessages={loadingMessages} loadingMore={loadingMore}
           listReady={list.accepted === list.token()} deviceName={deviceName} date={date} setSection={setSection}
           moreSessions={moreSessions} moreMessages={moreMessages} run={run} act={act} linkTopic={linkTopic} setError={setError}
-          resume={() => changeProjectPause(selected)} agentLabels={agentLabels}/>
+          resume={() => changeProjectPause(selected)} agentLabels={agentLabels}
+          fontSize={fontSize} outlineOpen={outlineOpen} onToggleOutline={toggleOutline} onChangeFontSize={changeFontSize}/>
           : section === 'tools' ? <ToolsPage key={projectId} hub={hub!} selected={selected} projectId={projectId}
             pending={pending} operate={operate} cursorRoot={cursorRoot} setCursorRoot={setCursorRoot} cursorChoices={cursorChoices}
             date={date} run={run} apiPost={(path, body) => api(path, body)}
             refreshSources={refresh} autoOnboarding={autoOnboarding[projectId]}
             retryAutoOnboarding={tool => void detectAgents(projectId, tool)}
+            openTasks={() => setSection('tasks')}
             installationRow={installationRow} renderPreview={renderPreview}/>
           : <ProjectSettings key={projectId} openTopic={openTopic} selected={selected} projectId={projectId} busy={busy} topics={topics} extraPaths={extraPaths} setExtraPaths={setExtraPaths} run={run} act={act} download={download}/>}
-      <footer className="workspace-footer"><span>Memory Hub</span><span>{t("历史记录仅供参考，请以当前要求和验证结果为准。", "History is for reference. Follow the latest request and verified results.")}</span></footer>
+      {section !== 'conversations' && <footer className="workspace-footer"><span>Memory Hub</span><span>{t("历史记录仅供参考，请以当前要求和验证结果为准。", "History is for reference. Follow the latest request and verified results.")}</span></footer>}
+      </div>
     </div>
     {preferences && <Preferences language={language} changeLanguage={changeLanguage} version={appVersion}
+      fontSize={fontSize} onChangeFontSize={changeFontSize}
+      outlineOpen={outlineOpen} onToggleOutline={toggleOutline}
       close={() => {setPreferences(false); setPreview(null);}}
       feedback={error || notice}
       appearance={<label className="appearance-setting">
@@ -546,7 +725,7 @@ export function App() {
             <option value="system">{t("跟随系统", "System")}</option>
           </select>
 </label>}
-      integration={<GlobalSettings hub={hub} busy={busy} previewPanel={previewPanel} installationRow={installationRow} run={run} act={act} loadPreview={toolName => void run(async () => {setPreview(await api<Preview>('integration', {operation: 'preview_global', tool: toolName}));})}/>}
+      integration={<GlobalSettings hub={hub} busy={busy} previewPanel={previewPanel} installationRow={installationRow} run={run} act={act} loadPreview={toolName => void run(async () => {setPreview(await api<Preview>('integration', {operation: 'preview_global', tool: toolName}));})} loadGlobalHookPreview={toolName => void run(async () => {setPreview(await api<Preview>('integration', {operation: 'preview_global_hooks', tool: toolName}));})}/>}
       sync={<SyncSettings api={api} changed={refresh}/>}/>}
     {renameProject && <RenameDialog label={t("项目名称", "Project name")} initial={renameProject.name} close={() => setRenameProject(null)}
       save={async name => {
