@@ -1,6 +1,8 @@
 """Pure capture contracts, deterministic event IDs, and cursor compatibility rules."""
 
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,22 @@ class WatchSpec:
     include_globs: tuple[str, ...] = ("*.jsonl",)
     ignore_dirs: tuple[str, ...] = ()
     supports_archives: bool = False
+    exclude_if_sibling: tuple[tuple[str, str], ...] = ()
+
+    def matches_path(self, candidate: str | Path, *, sibling_exists=None) -> bool:
+        """Return True if candidate matches watch globs and is not shadowed by a sibling file."""
+        path = Path(candidate)
+        name = path.name
+        if not any(fnmatch(name, pat) for pat in self.include_globs):
+            return False
+        for target_name, sibling_name in self.exclude_if_sibling:
+            if name == target_name:
+                if sibling_exists is not None:
+                    if sibling_exists(path.parent / sibling_name):
+                        return False
+                elif (path.parent / sibling_name).is_file():
+                    return False
+        return True
 
 
 @dataclass(frozen=True)

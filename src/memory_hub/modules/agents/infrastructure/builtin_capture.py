@@ -17,7 +17,6 @@ from ....ingestion.codex_archive import (
     discovery_candidate,
     logical_jsonl,
     open_transcript,
-    prefix_digest,
 )
 from ....ingestion.discovery import read_claude_cwd
 from ....ingestion.oversized_records import absolute_cwd
@@ -30,41 +29,15 @@ from ..domain.contracts import (
     ReadBatch,
     SessionRef,
     WatchSpec,
-    check_cursor_compatibility,
     stable_event_id,
 )
+from .jsonl_reader import (
+    DEFAULT_RECORD_LIMIT,
+    check_boundary,
+    fallback_session,
+    read_jsonl_batch,
+)
 from .legacy_compat import legacy_source_key
-
-DEFAULT_RECORD_LIMIT = 4 * 1024 * 1024
-
-
-def _fallback_session(path: Path) -> str:
-    return f"{path.stem}:{hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:12]}"
-
-
-def _prefix_hash(opener: Callable, count: int) -> str:
-    digest = hashlib.sha256()
-    with opener() as fh:
-        remaining = count
-        while remaining:
-            chunk = fh.read(min(65536, remaining))
-            if not chunk:
-                break
-            digest.update(chunk)
-            remaining -= len(chunk)
-    return digest.hexdigest()
-
-
-def _check_boundary(source: AdapterSource, path: Path) -> None:
-    if source.authorized_root:
-        allowed = Path(source.authorized_root)
-        st = allowed.stat()
-        if (
-            f"{st.st_dev}:{st.st_ino}" != source.root_identity
-            or not path.resolve().is_relative_to(allowed)
-            or path.is_symlink()
-        ):
-            raise ValueError("source left its authorized root")
 
 
 def _iter_safe_files(root: Path, tool: str) -> list[Path]:
@@ -166,163 +139,22 @@ class _BaseJsonlCaptureAdapter:
         max_bytes: int,
         parse_line: Callable[[bytes], list],
         allow_malformed_skip: bool,
+        stop=None,
+        prefix_hash_fn=None,
     ) -> ReadBatch:
-        agent_id = self.descriptor.agent_id
-        path = Path(session.path)
-        _check_boundary(source, path)
-        compressed = session.compressed
-        physical = Path(session.physical_path) if (compressed and session.physical_path) else path
-        if compressed and not session.physical_path:
-            found = archived_codex(path) if agent_id == "codex" else None
-            if found is None:
-                raise FileNotFoundError(path)
-            physical = found
-        if not physical.is_file():
-            raise FileNotFoundError(path)
-        if compressed:
-            _check_boundary(source, physical)
-
-        def _open():
-            return open_transcript(path) if compressed else path.open("rb")
-
-        stat = physical.stat()
-        identity = f"{stat.st_dev}:{stat.st_ino}"
-
-        compatible, _ = check_cursor_compatibility(
-            checkpoint, self.cursor_version, self.compatible_cursor_versions
-        )
-        cp = checkpoint if (checkpoint is not None and compatible) else None
-        offset = cp.offset if cp is not None else 0
-        generation = cp.generation if cp is not None else 0
-        prev_cursor = dict(cp.cursor) if cp is not None else {}
-
-        if offset:
-            if compressed:
-                digest, complete = prefix_digest(_open, offset)
-                rewritten = (not complete) or digest != (cp.prefix_hash if cp else "")
-            else:
-                rewritten = (
-                    stat.st_size < offset
-                    or (cp is not None and cp.identity != identity)
-                    or _prefix_hash(_open, offset) != (cp.prefix_hash if cp else "")
-                )
-        else:
-            rewritten = False
-
-        if rewritten:
-            offset = 0
-            generation += 1
-            prev_cursor = {}
-
-        context = {
-            "session": str(prev_cursor.get("session") or _fallback_session(path)) if offset else _fallback_session(path),
-            "cwd": str(prev_cursor.get("cwd") or "") if offset else "",
-            "session_known": bool(prev_cursor.get("session_known", True)) if offset else True,
-            "cwd_known": bool(prev_cursor.get("cwd_known", True)) if offset else True,
-        }
-
-        events: list[CapturedEvent] = []
-        diagnostics: list[dict] = []
-        end = offset
-        consumed = hashlib.sha256()
-        hit_eof = False
-
-        with _open() as fh:
-            remaining = offset
-            while remaining:
-                chunk = fh.read(min(65536, remaining))
-                if not chunk:
-                    raise ValueError("source shortened during read")
-                consumed.update(chunk)
-                remaining -= len(chunk)
-            if offset and cp is not None and consumed.hexdigest() != cp.prefix_hash:
-                raise ValueError("consumed prefix changed during read")
-
-            while end - offset < max_bytes:
-                start = fh.tell()
-                raw = fh.readline(self.record_limit + 1)
-                if not raw:
-                    hit_eof = True
-                    break
-                if len(raw) > self.record_limit:
-                    diagnostics.append({"code": "oversized_record", "offset": start})
-                    break
-                if not raw.endswith(b"\n"):
-                    break
-                consumed.update(raw)
-                end = fh.tell()
-                if not raw.strip():
-                    continue
-                try:
-                    parsed = parse_line(raw)
-                except (ValueError, RecursionError) as exc:
-                    if allow_malformed_skip:
-                        diagnostics.append(
-                            {"code": "invalid_transcript", "offset": start, "detail": str(exc)}
-                        )
-                        continue
-                    raise
-                for line_idx, ev in enumerate(parsed):
-                    if ev.session_id and (context["session_known"] or "\0" not in ev.session_id):
-                        context["session"] = ev.session_id
-                        context["session_known"] = True
-                    if ev.cwd and (context["cwd_known"] or absolute_cwd(ev.cwd)):
-                        context["cwd"] = ev.cwd
-                        context["cwd_known"] = True
-                    if ev.role != "metadata":
-                        if context["session_known"] and context["cwd_known"]:
-                            eid = stable_event_id(
-                                session.source_key,
-                                generation,
-                                start,
-                                line_idx,
-                                native_id=ev.native_id,
-                            )
-                            events.append(
-                                CapturedEvent(
-                                    agent_id=agent_id,
-                                    source_key=session.source_key,
-                                    native_session_id=context["session"],
-                                    event_id=eid,
-                                    source_order=start,
-                                    role=ev.role,
-                                    kind=ev.kind or "message",
-                                    content=ev.text,
-                                    timestamp=ev.timestamp or None,
-                                    cwd=context["cwd"],
-                                    native_event_id=ev.native_id,
-                                    parent_session_id=ev.parent_session_id,
-                                    agent_label=ev.agent_label,
-                                    evidence=dict(ev.evidence),
-                                    source_ref={"path": session.path, "offset": start, "line_index": line_idx},
-                                )
-                            )
-                        else:
-                            diagnostics.append({"code": "uncertain_context", "offset": start})
-
-        read_hash = consumed.hexdigest()
-        finished = hit_eof if compressed else end == stat.st_size
-        more = (not finished) and (end - offset >= max_bytes)
-        new_cursor = {
-            **context,
-            "finished": finished,
-            **({"storage": "zstd", "archive_complete": finished} if compressed else {}),
-        }
-        candidate = Checkpoint(
-            source_key=session.source_key,
-            adapter_id=agent_id,
+        return read_jsonl_batch(
+            agent_id=self.descriptor.agent_id,
             cursor_version=self.cursor_version,
-            offset=end,
-            generation=generation,
-            prefix_hash=read_hash,
-            identity=identity,
-            cursor=new_cursor,
-        )
-        return ReadBatch(
-            events=tuple(events),
-            candidate_checkpoint=candidate,
-            has_more=more,
-            diagnostics=tuple(diagnostics),
+            compatible_cursor_versions=self.compatible_cursor_versions,
+            record_limit=self.record_limit,
+            source=source,
+            session=session,
+            checkpoint=checkpoint,
+            max_bytes=max_bytes,
+            parse_line=parse_line,
+            allow_malformed_skip=allow_malformed_skip,
+            stop=stop,
+            prefix_hash_fn=prefix_hash_fn,
         )
 
 
@@ -338,10 +170,7 @@ class CodexCaptureAdapter(_BaseJsonlCaptureAdapter):
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
         root = Path(source.path).resolve()
-        if root.suffix == ".zst" and root.name.endswith(".jsonl.zst"):
-            files = [logical_jsonl(root)]
-        else:
-            files = _iter_safe_files(root, "codex")
+        files = [logical_jsonl(root)] if (root.suffix == ".zst" and root.name.endswith(".jsonl.zst")) else _iter_safe_files(root, "codex")
         sessions: list[SessionRef] = []
         for path in files:
             compressed = not path.is_file()
@@ -362,7 +191,7 @@ class CodexCaptureAdapter(_BaseJsonlCaptureAdapter):
                     agent_id="codex",
                     source_key=legacy_source_key("codex", path),
                     path=str(path),
-                    native_session_id=header["session_id"] or _fallback_session(path),
+                    native_session_id=header["session_id"] or fallback_session(path),
                     parent_session_id=header["parent_session_id"],
                     kind=header["kind"],
                     agent_label=header["agent_label"],
@@ -383,13 +212,16 @@ class CodexCaptureAdapter(_BaseJsonlCaptureAdapter):
         checkpoint: Checkpoint | None = None,
         *,
         max_bytes: int = 512 * 1024,
+        stop=None,
+        prefix_hash_fn=None,
     ) -> ReadBatch:
         def _parse(raw: bytes) -> list:
             ev = parse_record("codex", raw.decode("utf-8-sig"))
             return [ev] if ev is not None else []
 
         return self._read_jsonl_batch(
-            source, session, checkpoint, max_bytes=max_bytes, parse_line=_parse, allow_malformed_skip=False
+            source, session, checkpoint, max_bytes=max_bytes, parse_line=_parse, allow_malformed_skip=False,
+            stop=stop, prefix_hash_fn=prefix_hash_fn,
         )
 
     def watch_spec(self, source: AdapterSource) -> WatchSpec:
@@ -428,7 +260,7 @@ class ClaudeCaptureAdapter(_BaseJsonlCaptureAdapter):
                     agent_id="claude",
                     source_key=legacy_source_key("claude", path),
                     path=str(path),
-                    native_session_id=_fallback_session(path),
+                    native_session_id=fallback_session(path),
                     compressed=False,
                     physical_path=str(path),
                     hint=hint,
@@ -446,6 +278,8 @@ class ClaudeCaptureAdapter(_BaseJsonlCaptureAdapter):
         checkpoint: Checkpoint | None = None,
         *,
         max_bytes: int = 512 * 1024,
+        stop=None,
+        prefix_hash_fn=None,
     ) -> ReadBatch:
         return self._read_jsonl_batch(
             source,
@@ -454,6 +288,8 @@ class ClaudeCaptureAdapter(_BaseJsonlCaptureAdapter):
             max_bytes=max_bytes,
             parse_line=parse_claude_record,
             allow_malformed_skip=True,
+            stop=stop,
+            prefix_hash_fn=prefix_hash_fn,
         )
 
     def watch_spec(self, source: AdapterSource) -> WatchSpec:
@@ -508,7 +344,7 @@ class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
                     agent_id="cursor",
                     source_key=legacy_source_key("cursor", path),
                     path=str(path),
-                    native_session_id=_fallback_session(path),
+                    native_session_id=fallback_session(path),
                     compressed=False,
                     physical_path=str(path),
                     hint=hint,
@@ -526,6 +362,8 @@ class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
         checkpoint: Checkpoint | None = None,
         *,
         max_bytes: int = 512 * 1024,
+        stop=None,
+        prefix_hash_fn=None,
     ) -> ReadBatch:
         path = Path(session.path)
         if path.suffix == ".txt":
@@ -536,7 +374,8 @@ class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
             return [ev] if ev is not None else []
 
         return self._read_jsonl_batch(
-            source, session, checkpoint, max_bytes=max_bytes, parse_line=_parse, allow_malformed_skip=False
+            source, session, checkpoint, max_bytes=max_bytes, parse_line=_parse, allow_malformed_skip=False,
+            stop=stop, prefix_hash_fn=prefix_hash_fn,
         )
 
     def _read_text_snapshot(
@@ -546,10 +385,16 @@ class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
         checkpoint: Checkpoint | None,
     ) -> ReadBatch:
         path = Path(session.path)
-        _check_boundary(source, path)
-        raw = path.read_bytes()
-        content_hash = hashlib.sha256(raw).hexdigest()
+        check_boundary(source, path)
         stat = path.stat()
+        if stat.st_size > self.record_limit:
+            raise ValueError("Cursor text snapshot exceeds record limit; use JSONL or narrower export")
+        text = path.read_text(encoding="utf-8-sig")
+        raw = text.encode("utf-8")
+        after = path.stat()
+        if (stat.st_size, stat.st_mtime_ns, stat.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+            raise ValueError("snapshot changed during read; retry next scan")
+        content_hash = hashlib.sha256(raw).hexdigest()
         identity = f"{stat.st_dev}:{stat.st_ino}"
         if (
             checkpoint is not None
@@ -557,8 +402,8 @@ class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
             and checkpoint.cursor.get("content_hash") == content_hash
         ):
             return ReadBatch(events=(), candidate_checkpoint=checkpoint, has_more=False)
-        parsed = parse_cursor_text(raw.decode("utf-8-sig"))
-        sid = _fallback_session(path)
+        parsed = parse_cursor_text(text)
+        sid = fallback_session(path)
         events = tuple(
             CapturedEvent(
                 agent_id="cursor",

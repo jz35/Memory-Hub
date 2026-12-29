@@ -60,23 +60,29 @@ def test_rollback_drills_for_scheduler_handoff_and_v22_db(tmp_path, monkeypatch)
         encoding="utf-8",
     )
 
-    # 1. targeted_scheduling=False restores legacy scan_once cleanly.
+    # 1. targeted_scheduling=False and use_adapter_registry=False restore legacy scan_once cleanly.
     cfg = HubConfig.initialize(tmp_path / "cfg")
     assert cfg.targeted_scheduling is True
-    assert cfg.structured_handoff_experimental is False
+    assert cfg.use_adapter_registry is True
+    assert cfg.structured_handoff_enabled is True
     cfg.targeted_scheduling = False
+    cfg.use_adapter_registry = False
     cfg.save()
-    assert HubConfig.load(cfg.data_dir).targeted_scheduling is False
+    loaded = HubConfig.load(cfg.data_dir)
+    assert loaded.targeted_scheduling is False
+    assert loaded.use_adapter_registry is False
 
     with closing(HubStore(tmp_path / "legacy.sqlite3")) as store:
         pid = store.create_project("Alpha", [str(repo)])
-        col = Collector(store, [Source("codex", str(logs))], targeted_scheduling=False)
+        col = Collector(store, [Source("codex", str(logs))], targeted_scheduling=False, use_adapter_registry=False)
         col.scan_once()
         assert store.search_context(pid, "rollbackunique")["items"]
 
-        # 2. structured_handoff_experimental=False preserves legacy G3 handoff behavior.
+        # 2. create_handoff auto-materializes structured v1; disabling restores legacy G3 fallback.
         hid = store.create_handoff(pid, "Legacy H", "Legacy summary", ["step"], ["a.py"], "claude")["id"]
-        res = build_structured_handoff_use_case(store, experimental_enabled=False).execute(hid, pid)
+        default_res = build_structured_handoff_use_case(store).execute(hid, pid)
+        assert default_res["format"] == "structured_v1"
+        res = build_structured_handoff_use_case(store, enabled=False).execute(hid, pid)
         assert res["experimental_disabled"] is True
         assert res["fallback"] == "legacy_g3"
         assert store.get_handoff(hid, project_id=pid)["summary"] == "Legacy summary"

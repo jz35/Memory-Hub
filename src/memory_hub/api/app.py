@@ -28,6 +28,7 @@ from ..integrations.runners.claude import ClaudeCodeRunner
 from ..integrations.task_workspace import TaskWorkspaceManager
 from ..integrations.worker_runner import RunnerRegistry
 from ..integrations.clients import IntegrationManager
+from ..modules.agents.public import build_default_agent_registry
 from ..runtime import Runtime, RuntimeSlot, SyncRuntime
 from ..storage.store import HubStore
 from ..sync.client import SyncClient, SyncSettings
@@ -119,12 +120,16 @@ def create_app(config, *, delivery=None):
             cleanup.callback(close_store)
             discovery = DiscoveryManager(store)
             scout = ProjectScout(store, discovery, config)
+            runners = RunnerRegistry(ClaudeCodeRunner(), ProposalRunner("codex"), ProposalRunner("cursor"))
+            agent_registry = build_default_agent_registry(store=store, runners=runners)
             collector = Collector(
                 store,
                 list(config.sources),
                 discovery=discovery,
                 scout=scout,
                 targeted_scheduling=config.targeted_scheduling,
+                registry=agent_registry,
+                use_adapter_registry=config.use_adapter_registry,
             )
             sync = SyncRuntime()
             runtime = Runtime(
@@ -140,7 +145,7 @@ def create_app(config, *, delivery=None):
             cleanup.push_async_callback(finish, "停止交接任务", asyncio.to_thread, runtime.agent_worker.close)
             runtime.collaboration_worker = CollaborationWorker(
                 store, TaskWorkspaceManager(store.collaboration, Path(config.data_dir).resolve() / "worktrees"),
-                RunnerRegistry(ClaudeCodeRunner(), ProposalRunner("codex"), ProposalRunner("cursor")),
+                runners,
             )
             task = asyncio.create_task(collector.run())
 

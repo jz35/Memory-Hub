@@ -429,4 +429,5 @@ class AntigravityCaptureAdapter:
             agent_id="antigravity",
             root=str(Path(source.path).resolve()),
             include_globs=("transcript*.jsonl", "metadata.json", "workspace.json", "conversation_summaries.db"),
+            exclude_if_sibling=(("transcript_full.jsonl", "transcript.jsonl"),),
         )
