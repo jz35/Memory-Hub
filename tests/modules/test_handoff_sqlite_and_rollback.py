@@ -162,14 +162,19 @@ async def test_mcp_structured_handoff_rollback_switch(tmp_path):
     config.port = _free_port()
     config.save()
 
-    # Default config keeps structured handoff experimental flag disabled (G3 default).
-    assert config.structured_handoff_experimental is False
-    assert HubConfig.load(config.data_dir).structured_handoff_experimental is False
+    # Default config promotes structured handoff to enabled (v0.8.1 default).
+    assert config.structured_handoff_enabled is True
+    assert config.structured_handoff_experimental is True
+    assert HubConfig.load(config.data_dir).structured_handoff_enabled is True
 
     with closing(HubStore(config.db_path)) as store:
         pid = store.create_project("Demo", [])
         msg_id = store.add_message(pid, "s1", "codex", "m1", "user", "req text", source="fix", position=0)
         hid = store.create_handoff(pid, "Fix", "Legacy G3 summary", ["step"], ["a.py"], "claude")["id"]
+        # Legacy row without structured_handoffs record still synthesizes on read when enabled.
+        legacy_hid = store.create_handoff(pid, "LegacyOnly", "Old summary", ["check"], ["b.py"], "cursor")["id"]
+        store.db.execute("DELETE FROM structured_handoffs WHERE handoff_id=?", (legacy_hid,))
+        store.db.commit()
         SqliteHandoffPort(store).save_structured_handoff(_make_structured(hid, pid, msg_id))
 
     with _live_hub(config) as url:
@@ -179,15 +184,7 @@ async def test_mcp_structured_handoff_rollback_switch(tmp_path):
             ClientSession(reader, writer) as session,
         ):
             await session.initialize()
-            off = await session.call_tool("get_structured_handoff", {"handoff_id": hid, "project_id": pid})
-            assert not off.isError
-            off_data = json.loads(off.content[0].text)
-            assert off_data["experimental_disabled"] is True
-            assert off_data["fallback"] == "legacy_g3"
-            assert off_data["handoff"]["summary"] == "Legacy G3 summary"
-
-            # Enable experimental structured handoff and verify MCP payload + batch read.
-            config.structured_handoff_experimental = True
+            # Default: structured handoff returned automatically.
             on = await session.call_tool("get_structured_handoff", {"handoff_id": hid, "project_id": pid})
             assert not on.isError
             on_data = json.loads(on.content[0].text)
@@ -195,9 +192,34 @@ async def test_mcp_structured_handoff_rollback_switch(tmp_path):
             assert on_data["supports_mcp"] is True
             assert on_data["mcp_evidence_queries"][0]["tool"] == "batch_read_handoff_evidence"
 
+            # Default get_handoff includes structured payload alongside legacy keys.
+            gh = await session.call_tool("get_handoff", {"handoff_id": hid, "project_id": pid})
+            assert not gh.isError
+            gh_data = json.loads(gh.content[0].text)
+            assert gh_data["summary"] == "Legacy G3 summary"
+            assert gh_data["structured"]["format"] == "structured_v1"
+
+            # Pre-v0.8.1 legacy row without structured_handoffs row synthesizes cleanly.
+            syn = await session.call_tool("get_structured_handoff", {"handoff_id": legacy_hid, "project_id": pid})
+            assert not syn.isError
+            syn_data = json.loads(syn.content[0].text)
+            assert syn_data["format"] == "structured_v1"
+            assert syn_data["synthesized_from_legacy"] is True
+
             batch = await session.call_tool(
                 "batch_read_handoff_evidence",
                 {"project_id": pid, "handoff_id": hid, "evidence_refs": [msg_id]},
             )
             assert not batch.isError
             assert json.loads(batch.content[0].text)["items"][0]["text"] == "req text"
+
+            # Rollback: disabling structured_handoff_enabled restores legacy G3 behavior.
+            config.structured_handoff_enabled = False
+            off = await session.call_tool("get_structured_handoff", {"handoff_id": hid, "project_id": pid})
+            assert not off.isError
+            off_data = json.loads(off.content[0].text)
+            assert off_data["experimental_disabled"] is True
+            assert off_data["fallback"] == "legacy_g3"
+            assert off_data["handoff"]["summary"] == "Legacy G3 summary"
+            gh_off = await session.call_tool("get_handoff", {"handoff_id": hid, "project_id": pid})
+            assert "structured" not in json.loads(gh_off.content[0].text)

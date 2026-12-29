@@ -218,7 +218,8 @@ def test_structured_handoff_use_case_rollback_and_batch_validation():
     assert enabled["drift_reasons"] == []
 
     missing = GetStructuredHandoffUseCase(_FakePort(record=None), experimental_enabled=True).execute("h-1", "proj-1")
-    assert missing["format"] == "legacy_g3_fallback"
+    assert missing["format"] == "structured_v1"
+    assert missing["synthesized_from_legacy"] is True
 
     batch = BatchQueryEvidenceUseCase(port).execute("proj-1", "h-1", ["watcher.py:15"])
     assert batch["items"] == [{"ref": "watcher.py:15"}]

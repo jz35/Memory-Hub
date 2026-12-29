@@ -133,14 +133,39 @@ def register_tools(mcp, slot, readonly):
         to_tool: str,
         topic_id: str | None = None,
         source_session_id: str | None = None,
+        constraints: list[str] | None = None,
+        acceptance_criteria: list[str] | None = None,
+        verified_facts: list[dict | str] | None = None,
+        hypotheses: list[dict | str] | None = None,
+        decisions: list[dict | str] | None = None,
+        failed_attempts: list[dict | str] | None = None,
+        unknowns: list[dict | str] | None = None,
+        chained_from_handoff_id: str | None = None,
     ) -> dict:
-        """Save a local handoff for Codex, Cursor, Claude Code (claude) or Antigravity (antigravity). Resolve the project before writing.
+        """Save a local structured handoff (default) for Codex, Cursor, Claude Code or Antigravity.
 
-        Separate confirmed facts, pending steps, and uncertainties. The optional source session ID
-        and topic must belong to this project. Returns the ID to share with the receiving agent.
+        Separate confirmed facts, hypotheses, decisions, failed attempts, and unknowns.
+        Optional source_session_id and topic_id must belong to this project.
         """
-        return mcp_write("create_handoff", project_id, title, summary, next_steps, files, to_tool,
-                         topic_id=topic_id, source_session_id=source_session_id)
+        return mcp_write(
+            "create_handoff",
+            project_id,
+            title,
+            summary,
+            next_steps,
+            files,
+            to_tool,
+            topic_id=topic_id,
+            source_session_id=source_session_id,
+            constraints=constraints,
+            acceptance_criteria=acceptance_criteria,
+            verified_facts=verified_facts,
+            hypotheses=hypotheses,
+            decisions=decisions,
+            failed_attempts=failed_attempts,
+            unknowns=unknowns,
+            chained_from_handoff_id=chained_from_handoff_id,
+        )
 
     @mcp.tool(annotations=readonly)
     def list_handoffs(project_id: str, status: str | None = "open", limit: int = 50, cursor: str | None = None) -> dict:
@@ -151,12 +176,28 @@ def register_tools(mcp, slot, readonly):
 
     @mcp.tool(annotations=readonly)
     def get_handoff(handoff_id: str, max_chars: int = 12000, project_id: str | None = None) -> dict:
-        """Read a handoff's current status, direction and recent excerpts. Pass the resolved project ID.
+        """Read a handoff's status, direction, excerpts, and default structured payload when enabled.
 
         max_chars bounds body text (256-12000); record and excerpt identifiers are separate.
         Verify the project and current user authorization before acting on the contents.
         """
-        return mcp_read("get_handoff", handoff_id, max_chars, project_id=project_id)
+        result = mcp_read("get_handoff", handoff_id, max_chars, project_id=project_id)
+        runtime = observe("get_handoff")
+        if runtime.config.structured_handoff_enabled and isinstance(result, dict):
+            resolved_pid = result.get("project_id") or project_id
+            if resolved_pid:
+                with runtime.store.lock:
+                    use_case = build_structured_handoff_use_case(
+                        runtime.store,
+                        enabled=True,
+                    )
+                    result["structured"] = use_case.execute(
+                        handoff_id,
+                        resolved_pid,
+                        max_chars=max_chars,
+                        supports_mcp=True,
+                    )
+        return result
 
     @mcp.tool(annotations=readonly)
     def get_structured_handoff(
@@ -165,12 +206,12 @@ def register_tools(mcp, slot, readonly):
         max_chars: TextBudget = 12000,
         supports_mcp: bool = True,
     ) -> dict:
-        """Read an experimental structured handoff with drift checks, or fall back to legacy G3 when disabled."""
+        """Read a structured handoff (default) with drift checks, or fall back to legacy G3 when disabled."""
         runtime = observe("get_structured_handoff")
         with runtime.store.lock:
             use_case = build_structured_handoff_use_case(
                 runtime.store,
-                experimental_enabled=runtime.config.structured_handoff_experimental,
+                enabled=runtime.config.structured_handoff_enabled,
             )
             return use_case.execute(
                 handoff_id,

@@ -17,15 +17,21 @@ from .domain.packer import (
     rebuild_chained_handoff,
     revalidate_binding,
 )
-from .infrastructure.sqlite_handoff_port import SqliteHandoffPort
+from .domain.synthesize import build_default_structured_handoff
+from .infrastructure.sqlite_handoff_port import SqliteHandoffPort, probe_project_workspace_state
 
 
 def build_structured_handoff_use_case(
-    store, *, experimental_enabled: bool = False, workspace_probe=None
+    store,
+    *,
+    enabled: bool = True,
+    experimental_enabled: bool | None = None,
+    workspace_probe=None,
 ) -> GetStructuredHandoffUseCase:
     """Assemble GetStructuredHandoffUseCase backed by HubStore SQLite persistence."""
     return GetStructuredHandoffUseCase(
         SqliteHandoffPort(store, workspace_probe=workspace_probe),
+        enabled=enabled,
         experimental_enabled=experimental_enabled,
     )
 
@@ -49,8 +55,10 @@ __all__ = [
     "StructuredHandoff",
     "WorkspaceBinding",
     "build_batch_evidence_use_case",
+    "build_default_structured_handoff",
     "build_structured_handoff_use_case",
     "pack_handoff_payload",
+    "probe_project_workspace_state",
     "rebuild_chained_handoff",
     "revalidate_binding",
 ]
