@@ -1,132 +1,221 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Memory Hub · One project. Many agents.</title>
-<meta name="description" content="Local-first project memory across coding agents, with automatic lifecycle hooks, dual-layer task checkpoints, independent source controls, and an interactive browser demo.">
-<meta property="og:title" content="Memory Hub · One project. Many agents.">
-<meta property="og:description" content="Search history, hand off tasks, and keep session context alive across Codex, Claude Code, and Cursor on your machine.">
+<title>Memory Hub · One project memory. Every coding agent.</title>
+<meta name="description" content="Local-first project memory across Codex, Cursor, Claude Code, and Antigravity. 13–21x faster targeted append & FTS5 search, editorial Markdown reader, lifecycle hooks, and cross-agent handoffs.">
+<meta property="og:title" content="Memory Hub v0.8.0 · One project memory. Every coding agent.">
+<meta property="og:description" content="Search history, hand off tasks, and keep session context alive across Codex, Cursor, Claude Code, and Antigravity — stored on your machine.">
 <meta property="og:image" content="https://jz35.github.io/Memory-Hub/social-preview-070.png">
 <style>
 :root{
-  --bg:#fafafa;
-  --surface:#ffffff;
-  --surface-muted:#f3f4f6;
-  --ink:#1b1d21;
-  --muted:#5e626c;
-  --subtle:#747882;
-  --border:rgba(27,29,33,.12);
-  --border-strong:rgba(27,29,33,.22);
-  --accent:#1b1d21;
-  --accent-ink:#ffffff;
-  --accent-hover:#31353d;
-  --chip-bg:rgba(19,121,91,.09);
-  --chip-ink:#0f634b;
-  --shadow:0 18px 55px rgba(0,0,0,.07);
-  --focus:#2563eb;
+  --font-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI Variable","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei UI",sans-serif;
+  --font-mono:ui-monospace,"Cascadia Code","JetBrains Mono","SF Mono",Menlo,Consolas,monospace;
+  --radius-sm:6px;
+  --radius:10px;
+  --radius-lg:14px;
+  --radius-xl:18px;
+  --ease:cubic-bezier(.2,.7,.2,1);
 }
-@media(prefers-color-scheme:dark){
-  :root{
-    --bg:#141517;
-    --surface:#1c1e22;
-    --surface-muted:#23262b;
-    --ink:#f1f2f4;
-    --muted:#b4b8c2;
-    --subtle:#9196a3;
-    --border:rgba(255,255,255,.12);
-    --border-strong:rgba(255,255,255,.24);
-    --accent:#f1f2f4;
-    --accent-ink:#141517;
-    --accent-hover:#d8dbe2;
-    --chip-bg:rgba(52,211,153,.14);
-    --chip-ink:#6ee7b7;
-    --shadow:0 20px 60px rgba(0,0,0,.45);
-    --focus:#60a5fa;
-  }
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#090a0c;
+  --bg-elev:#101216;
+  --bg-inset:#15181e;
+  --bg-hover:#1a1e26;
+  --nav-bg:rgba(9,10,12,.78);
+  --ink:#f5f6f8;
+  --ink-2:#c7cdd8;
+  --muted:#8d96a6;
+  --subtle:#6b7485;
+  --line:rgba(255,255,255,.085);
+  --line-strong:rgba(255,255,255,.16);
+  --btn-bg:#f5f6f8;
+  --btn-ink:#090a0c;
+  --btn-hover:#dde1e8;
+  --accent:#34d399;
+  --accent-dim:rgba(52,211,153,.11);
+  --accent-border:rgba(52,211,153,.28);
+  --bar-old:rgba(255,255,255,.14);
+  --dot-grid:rgba(255,255,255,.06);
+  --window-shadow:0 32px 90px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.09);
+  --focus:#34d399;
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --bg:#fafaf8;
+  --bg-elev:#ffffff;
+  --bg-inset:#f3f3ef;
+  --bg-hover:#ecece6;
+  --nav-bg:rgba(250,250,248,.84);
+  --ink:#14161a;
+  --ink-2:#2c313a;
+  --muted:#58606d;
+  --subtle:#6e7684;
+  --line:rgba(20,22,26,.1);
+  --line-strong:rgba(20,22,26,.2);
+  --btn-bg:#14161a;
+  --btn-ink:#ffffff;
+  --btn-hover:#2c313a;
+  --accent:#047857;
+  --accent-dim:rgba(4,120,87,.09);
+  --accent-border:rgba(4,120,87,.26);
+  --bar-old:rgba(20,22,26,.16);
+  --dot-grid:rgba(20,22,26,.07);
+  --window-shadow:0 24px 70px rgba(20,22,26,.1),0 0 0 1px rgba(20,22,26,.1);
+  --focus:#047857;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;background:var(--bg)}
 body{
-  margin:0 auto;
-  padding:0 20px 36px;
-  max-width:1120px;
-  font:16px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  margin:0;
+  font-family:var(--font-sans);
+  font-size:15px;
+  line-height:1.6;
   color:var(--ink);
   background:var(--bg);
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
 }
-a,button,select{color:inherit;font:inherit}
+a,button,select{font:inherit;color:inherit}
 a{text-decoration:none}
 button{cursor:pointer;border:0;background:none;padding:0}
-a:hover,button:hover{text-decoration:underline;text-underline-offset:4px}
 :focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:6px}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
-nav{
+/* Subtle architectural backdrop */
+.backdrop{
+  position:fixed;
+  inset:0;
+  pointer-events:none;
+  z-index:0;
+  background-image:radial-gradient(var(--dot-grid) 1px,transparent 1px);
+  background-size:24px 24px;
+  mask-image:radial-gradient(ellipse 75% 48% at 50% 0%,#000 0%,transparent 100%);
+  -webkit-mask-image:radial-gradient(ellipse 75% 48% at 50% 0%,#000 0%,transparent 100%);
+}
+.wrap{
+  position:relative;
+  z-index:1;
+  max-width:1180px;
+  margin:0 auto;
+  padding:0 24px;
+}
+
+/* Sticky translucent nav */
+.site-header{
+  position:sticky;
+  top:0;
+  z-index:40;
+  background:var(--nav-bg);
+  backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--line);
+}
+.nav{
   display:flex;
   align-items:center;
   gap:20px;
-  padding:20px 0;
-  border-bottom:1px solid var(--border);
-  font-size:14px;
+  height:58px;
 }
 .brand{
+  display:inline-flex;
+  align-items:center;
+  gap:9px;
+  font-weight:650;
+  font-size:15px;
+  letter-spacing:-.025em;
   margin-right:auto;
-  font-weight:700;
-  font-size:16px;
-  letter-spacing:-.02em;
   white-space:nowrap;
 }
+.brand svg{width:20px;height:20px;flex-shrink:0}
 .nav-links{
   display:flex;
   align-items:center;
-  gap:18px;
-  flex-wrap:wrap;
+  gap:22px;
+  font-size:13.5px;
   color:var(--muted);
 }
-.nav-links a:hover,.nav-links button:hover{color:var(--ink)}
-.lang-btn{
-  padding:4px 10px;
-  border:1px solid var(--border-strong);
-  border-radius:8px;
-  font-size:13px;
-  color:var(--ink);
-  background:var(--surface);
-  text-decoration:none!important;
+.nav-links a{transition:color .16s var(--ease)}
+.nav-links a:hover{color:var(--ink)}
+.nav-controls{
+  display:flex;
+  align-items:center;
+  gap:8px;
 }
-.lang-btn:hover{background:var(--surface-muted)}
+.ctrl-btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  height:32px;
+  padding:0 10px;
+  border-radius:var(--radius-sm);
+  border:1px solid var(--line);
+  background:var(--bg-elev);
+  color:var(--ink-2);
+  font-size:12.5px;
+  font-weight:500;
+  transition:background .16s var(--ease),border-color .16s var(--ease),color .16s var(--ease);
+  white-space:nowrap;
+}
+.ctrl-btn:hover{background:var(--bg-hover);border-color:var(--line-strong);color:var(--ink)}
+.ctrl-btn.icon{width:32px;padding:0}
+.ctrl-btn svg{width:15px;height:15px}
 
+/* Hero */
 .hero{
+  padding:68px 0 36px;
   text-align:center;
-  padding:56px 0 36px;
 }
-.badge{
+.status-pill{
   display:inline-flex;
   align-items:center;
   gap:8px;
-  padding:5px 12px;
+  height:28px;
+  padding:0 12px;
   border-radius:999px;
-  background:var(--chip-bg);
-  color:var(--chip-ink);
+  border:1px solid var(--accent-border);
+  background:var(--accent-dim);
+  color:var(--accent);
+  font-family:var(--font-mono);
   font-size:12px;
-  font-weight:600;
-  letter-spacing:.08em;
-  text-transform:uppercase;
+  font-weight:500;
+  letter-spacing:.01em;
 }
-h1{
-  font-size:clamp(36px,6vw,70px);
-  letter-spacing:-.045em;
-  line-height:1.06;
-  margin:20px auto 18px;
+.live-dot{
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:var(--accent);
+  animation:pulse 2.4s ease-in-out infinite;
+}
+@keyframes pulse{
+  0%,100%{opacity:1;transform:scale(1)}
+  50%{opacity:.45;transform:scale(.85)}
+}
+.hero h1{
+  margin:22px auto 16px;
   max-width:860px;
+  font-size:clamp(36px,6.1vw,68px);
+  font-weight:680;
+  letter-spacing:-.045em;
+  line-height:1.05;
+  text-wrap:balance;
 }
 .hero-lead{
-  max-width:660px;
   margin:0 auto 28px;
+  max-width:650px;
+  font-size:clamp(15.5px,1.8vw,18px);
   color:var(--muted);
-  font-size:clamp(16px,2vw,18px);
+  line-height:1.65;
+  text-wrap:balance;
 }
 .cta-row{
   display:flex;
+  align-items:center;
   justify-content:center;
   gap:12px;
   flex-wrap:wrap;
@@ -135,570 +224,1356 @@ h1{
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  padding:12px 22px;
-  border-radius:12px;
-  font-weight:600;
-  font-size:15px;
-  text-decoration:none!important;
-  transition:background .15s ease,border-color .15s ease;
+  gap:8px;
+  height:42px;
+  padding:0 20px;
+  border-radius:var(--radius);
+  font-size:14px;
+  font-weight:580;
+  letter-spacing:-.01em;
+  transition:background .16s var(--ease),border-color .16s var(--ease),transform .12s var(--ease);
+  white-space:nowrap;
 }
-.btn-primary{background:var(--accent);color:var(--accent-ink)}
-.btn-primary:hover{background:var(--accent-hover)}
+.btn svg{width:16px;height:16px}
+.btn:active{transform:translateY(1px)}
+.btn-primary{
+  background:var(--btn-bg);
+  color:var(--btn-ink);
+}
+.btn-primary:hover{background:var(--btn-hover)}
 .btn-secondary{
-  background:var(--surface);
-  border:1px solid var(--border-strong);
+  background:var(--bg-elev);
+  color:var(--ink);
+  border:1px solid var(--line-strong);
+}
+.btn-secondary:hover{background:var(--bg-hover)}
+.hero-agents{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:wrap;
+  gap:18px;
+  margin-top:26px;
+  font-size:12.5px;
+  color:var(--subtle);
+}
+.agent-chip{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  color:var(--muted);
+  font-weight:500;
+}
+.agent-chip svg{width:14px;height:14px}
+
+/* Interactive Desktop Stage */
+.stage-section{
+  padding:14px 0 64px;
+  scroll-margin-top:72px;
+}
+.scenario-bar{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  margin-bottom:14px;
+}
+.scenario-tab{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  text-align:left;
+  padding:11px 14px;
+  border-radius:var(--radius);
+  border:1px solid var(--line);
+  background:var(--bg-elev);
+  color:var(--muted);
+  transition:background .18s var(--ease),border-color .18s var(--ease),color .18s var(--ease);
+}
+.scenario-tab:hover{background:var(--bg-hover);color:var(--ink)}
+.scenario-tab[aria-selected="true"]{
+  border-color:var(--accent-border);
+  background:var(--bg-inset);
   color:var(--ink);
 }
-.btn-secondary:hover{background:var(--surface-muted)}
+.scenario-num{
+  font-family:var(--font-mono);
+  font-size:11px;
+  color:var(--subtle);
+  flex-shrink:0;
+}
+.scenario-tab[aria-selected="true"] .scenario-num{color:var(--accent)}
+.scenario-label{
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+}
+.scenario-label strong{
+  font-size:13px;
+  font-weight:600;
+  line-height:1.3;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.scenario-label span{
+  font-size:11.5px;
+  color:var(--subtle);
+  line-height:1.3;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.window-frame{
+  border-radius:var(--radius-xl);
+  overflow:hidden;
+  background:var(--bg-elev);
+  box-shadow:var(--window-shadow);
+}
+.window-chrome{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  height:40px;
+  padding:0 14px;
+  background:var(--bg-inset);
+  border-bottom:1px solid var(--line);
+  font-size:12px;
+  color:var(--muted);
+}
+.traffic{
+  display:flex;
+  align-items:center;
+  gap:7px;
+  flex-shrink:0;
+}
+.traffic span{
+  width:10px;
+  height:10px;
+  border-radius:50%;
+  background:var(--line-strong);
+}
+.address-bar{
+  flex:1;
+  min-width:0;
+  max-width:440px;
+  margin:0 auto;
+  height:24px;
+  padding:0 12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border-radius:6px;
+  background:var(--bg-elev);
+  border:1px solid var(--line);
+  font-family:var(--font-mono);
+  font-size:11.5px;
+  color:var(--muted);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.chrome-right{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-shrink:0;
+}
+.chrome-badge{
+  font-family:var(--font-mono);
+  font-size:11px;
+  color:var(--subtle);
+}
+.chrome-link{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  font-size:11.5px;
+  color:var(--ink-2);
+  padding:3px 7px;
+  border-radius:5px;
+  transition:background .15s var(--ease);
+}
+.chrome-link:hover{background:var(--bg-hover)}
+.chrome-link svg{width:12px;height:12px}
+#demo-frame{
+  display:block;
+  width:100%;
+  height:clamp(540px,74vh,740px);
+  border:0;
+  background:var(--bg);
+}
 
-section{
-  margin-top:52px;
-  scroll-margin-top:24px;
+/* Section Headers */
+.section{
+  padding:52px 0;
+  border-top:1px solid var(--line);
+  scroll-margin-top:68px;
 }
 .section-head{
   display:flex;
-  align-items:baseline;
+  align-items:flex-end;
   justify-content:space-between;
-  gap:12px;
+  gap:16px;
   flex-wrap:wrap;
-  margin-bottom:18px;
+  margin-bottom:26px;
+}
+.eyebrow{
+  font-family:var(--font-mono);
+  font-size:11.5px;
+  text-transform:uppercase;
+  letter-spacing:.08em;
+  color:var(--accent);
+  margin-bottom:6px;
 }
 .section-head h2{
   margin:0;
-  font-size:24px;
-  letter-spacing:-.025em;
+  font-size:clamp(24px,3.2vw,34px);
+  font-weight:650;
+  letter-spacing:-.035em;
+  line-height:1.15;
 }
-.section-head p,.section-note{
+.section-head p{
   margin:0;
-  color:var(--muted);
+  max-width:460px;
   font-size:14px;
+  color:var(--muted);
 }
-.highlights{
+
+/* Bento Grid */
+.bento{
   display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:16px;
+  grid-template-columns:repeat(12,minmax(0,1fr));
+  gap:14px;
 }
-.card{
-  background:var(--surface);
-  border:1px solid var(--border);
-  border-radius:16px;
-  padding:22px;
+.bento-card{
+  background:var(--bg-elev);
+  border:1px solid var(--line);
+  border-radius:var(--radius-lg);
+  padding:24px;
   display:flex;
   flex-direction:column;
-  gap:10px;
+  gap:16px;
+  min-width:0;
 }
-.card-tag{
-  align-self:flex-start;
-  font-size:11px;
-  font-weight:600;
-  letter-spacing:.07em;
-  text-transform:uppercase;
-  color:var(--subtle);
-  background:var(--surface-muted);
-  padding:3px 9px;
-  border-radius:999px;
+.span-7{grid-column:span 7}
+.span-5{grid-column:span 5}
+.span-6{grid-column:span 6}
+.bento-head{
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:12px;
 }
-.card h3{
+.bento-head h3{
   margin:0;
   font-size:17px;
-  letter-spacing:-.015em;
+  font-weight:620;
+  letter-spacing:-.02em;
 }
-.card p{
-  margin:0;
-  font-size:14px;
-  color:var(--muted);
-  line-height:1.55;
-}
-.card a.inline-link{
-  margin-top:auto;
-  padding-top:4px;
+.bento-head p{
+  margin:4px 0 0;
   font-size:13px;
-  font-weight:600;
-  text-decoration:underline;
-  text-underline-offset:4px;
-}
-
-.demo-hint{
-  margin:0 0 14px;
-  padding:12px 16px;
-  border-radius:12px;
-  background:var(--surface);
-  border:1px solid var(--border);
-  font-size:14px;
   color:var(--muted);
 }
-.demo-hint strong{color:var(--ink)}
-iframe{
-  height:clamp(540px,76vh,760px);
-  display:block;
-  width:100%;
-  border-radius:16px;
-  box-shadow:var(--shadow);
-  border:1px solid var(--border);
-  background:var(--surface);
+.metric-pill{
+  flex-shrink:0;
+  font-family:var(--font-mono);
+  font-size:11.5px;
+  font-weight:600;
+  padding:3px 9px;
+  border-radius:999px;
+  background:var(--accent-dim);
+  color:var(--accent);
+  border:1px solid var(--accent-border);
 }
 
-#downloads{
-  border-top:1px solid var(--border);
-  padding-top:32px;
+/* Benchmark Bars */
+.bench-list{
+  display:flex;
+  flex-direction:column;
+  gap:16px;
 }
+.bench-row{
+  display:flex;
+  flex-direction:column;
+  gap:7px;
+}
+.bench-meta{
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:10px;
+  font-size:13px;
+}
+.bench-meta strong{font-weight:550;color:var(--ink)}
+.bench-vals{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  font-family:var(--font-mono);
+  font-size:12px;
+  color:var(--muted);
+  white-space:nowrap;
+}
+.bench-vals .now{color:var(--ink);font-weight:600}
+.bench-vals .gain{color:var(--accent);font-weight:600}
+.bar-pair{
+  display:grid;
+  gap:4px;
+}
+.bar-track{
+  height:7px;
+  border-radius:4px;
+  background:var(--bg-inset);
+  overflow:hidden;
+}
+.bar-fill{
+  height:100%;
+  border-radius:4px;
+  transition:width .7s var(--ease);
+}
+.bar-fill.old{background:var(--bar-old)}
+.bar-fill.new{background:var(--accent)}
+.bench-foot{
+  margin-top:auto;
+  padding-top:12px;
+  border-top:1px solid var(--line);
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  font-size:12px;
+  color:var(--subtle);
+}
+.bench-foot a{
+  color:var(--ink-2);
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+
+/* Capability Matrix */
+.cap-table-wrap{overflow-x:auto}
+.cap-table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:12.5px;
+}
+.cap-table th{
+  font-family:var(--font-mono);
+  font-size:10.5px;
+  font-weight:500;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:var(--subtle);
+  text-align:center;
+  padding:0 6px 10px;
+  border-bottom:1px solid var(--line);
+}
+.cap-table th:first-child{text-align:left;padding-left:0}
+.cap-table td{
+  padding:11px 6px;
+  border-bottom:1px solid var(--line);
+  text-align:center;
+  vertical-align:middle;
+}
+.cap-table tr:last-child td{border-bottom:0}
+.cap-table td:first-child{text-align:left;padding-left:0}
+.cap-agent{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  font-weight:550;
+  color:var(--ink);
+  white-space:nowrap;
+}
+.cap-agent svg{width:15px;height:15px}
+.dot{
+  display:inline-block;
+  width:8px;
+  height:8px;
+  border-radius:50%;
+}
+.dot.on{background:var(--accent)}
+.dot.opt{background:transparent;border:1.5px solid var(--muted)}
+.dot.off{background:var(--line-strong);opacity:.45}
+.cap-legend{
+  margin-top:auto;
+  padding-top:12px;
+  border-top:1px solid var(--line);
+  display:flex;
+  flex-wrap:wrap;
+  gap:14px;
+  font-size:11.5px;
+  color:var(--subtle);
+}
+.cap-legend span{display:inline-flex;align-items:center;gap:6px}
+
+/* Hook Lifecycle & Architecture SVG */
+.lifecycle{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+}
+.life-step{
+  padding:12px;
+  border-radius:var(--radius);
+  background:var(--bg-inset);
+  border:1px solid var(--line);
+}
+.life-step code{
+  display:block;
+  font-family:var(--font-mono);
+  font-size:11.5px;
+  font-weight:600;
+  color:var(--accent);
+  margin-bottom:4px;
+}
+.life-step span{
+  display:block;
+  font-size:12px;
+  color:var(--muted);
+  line-height:1.45;
+}
+.terminal-line{
+  font-family:var(--font-mono);
+  font-size:12px;
+  color:var(--ink-2);
+  background:var(--bg-inset);
+  border:1px solid var(--line);
+  border-radius:var(--radius-sm);
+  padding:10px 12px;
+  overflow-x:auto;
+  white-space:nowrap;
+}
+.terminal-line .prompt{color:var(--accent);margin-right:8px}
+.arch-svg{
+  width:100%;
+  height:auto;
+  display:block;
+}
+
+/* Downloads */
 .release-bar{
   display:flex;
   align-items:center;
   gap:12px;
   flex-wrap:wrap;
-  margin-bottom:8px;
+  margin-bottom:18px;
 }
-#downloads select{
-  background:var(--surface);
-  border:1px solid var(--border-strong);
-  padding:6px 10px;
-  border-radius:8px;
-  max-width:100%;
-  font-size:14px;
-}
-option{background:Canvas;color:CanvasText}
-#state{
+.release-bar select{
+  height:36px;
+  padding:0 12px;
+  border-radius:var(--radius-sm);
+  border:1px solid var(--line-strong);
+  background:var(--bg-elev);
+  color:var(--ink);
+  font-family:var(--font-mono);
   font-size:13px;
+}
+.release-status{
+  font-size:12.5px;
   color:var(--subtle);
-  min-height:20px;
 }
 .platforms{
   display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
-  gap:14px;
-  margin:18px 0 20px;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
 }
 .platform-card{
-  background:var(--surface);
-  padding:18px;
-  border:1px solid var(--border);
-  border-radius:14px;
-  overflow-wrap:anywhere;
-}
-.platform-card strong{
-  display:block;
-  font-size:15px;
-  margin-bottom:4px;
-}
-.platform-card span,.platform-card a{
-  display:block;
-  margin-top:8px;
-  font-size:14px;
-}
-.platform-card a{
-  text-decoration:underline;
-  text-underline-offset:4px;
-}
-.platform-card .platform-note{
-  font-size:12px;
-  color:var(--subtle);
-  margin-top:6px;
-}
-.links{
+  background:var(--bg-elev);
+  border:1px solid var(--line);
+  border-radius:var(--radius-lg);
+  padding:20px;
   display:flex;
-  gap:18px;
-  flex-wrap:wrap;
-  font-size:14px;
-  color:var(--muted);
+  flex-direction:column;
+  gap:10px;
+  min-width:0;
+  transition:border-color .16s var(--ease);
 }
-.links a{
-  text-decoration:underline;
-  text-underline-offset:4px;
+.platform-card.recommended{
+  border-color:var(--accent-border);
+  box-shadow:inset 0 1px 0 var(--accent-border);
 }
-.links a:hover{color:var(--ink)}
-
-footer{
-  margin-top:44px;
-  padding-top:20px;
-  border-top:1px solid var(--border);
+.plat-top{
   display:flex;
   align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+.plat-top strong{font-size:15px;font-weight:620}
+.rec-tag{
+  font-family:var(--font-mono);
+  font-size:10px;
+  font-weight:600;
+  text-transform:uppercase;
+  letter-spacing:.04em;
+  color:var(--accent);
+  background:var(--accent-dim);
+  border:1px solid var(--accent-border);
+  padding:2px 7px;
+  border-radius:999px;
+  white-space:nowrap;
+}
+.plat-note{
+  font-size:12.5px;
+  color:var(--muted);
+  margin:0;
+}
+.plat-actions{
+  margin-top:auto;
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding-top:6px;
+}
+.plat-dl{
+  display:inline-flex;
+  align-items:center;
   justify-content:center;
-  gap:24px;
-  flex-wrap:wrap;
-  font-size:14px;
+  gap:6px;
+  height:36px;
+  padding:0 12px;
+  border-radius:var(--radius-sm);
+  background:var(--bg-inset);
+  border:1px solid var(--line-strong);
+  font-size:12.5px;
+  font-weight:550;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  transition:background .15s var(--ease),border-color .15s var(--ease);
+}
+.platform-card.recommended .plat-dl{
+  background:var(--btn-bg);
+  color:var(--btn-ink);
+  border-color:transparent;
+}
+.plat-dl:hover{background:var(--bg-hover)}
+.platform-card.recommended .plat-dl:hover{background:var(--btn-hover)}
+.plat-meta{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:11.5px;
   color:var(--subtle);
 }
-
-@media(max-width:860px){
-  .highlights{grid-template-columns:1fr}
+.plat-meta a,.copy-sha{
+  font-family:var(--font-mono);
+  color:var(--muted);
+  transition:color .15s var(--ease);
 }
-@media(max-width:600px){
-  body{padding:0 16px 28px}
-  nav{flex-wrap:wrap;gap:12px}
-  .hero{padding:40px 0 28px}
-  .nav-links{gap:12px}
+.plat-meta a:hover,.copy-sha:hover{color:var(--ink)}
+.hash-line{
+  font-family:var(--font-mono);
+  font-size:10.5px;
+  color:var(--subtle);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+/* Quickstart */
+.quickstart{
+  margin-top:20px;
+  background:var(--bg-elev);
+  border:1px solid var(--line);
+  border-radius:var(--radius-lg);
+  overflow:hidden;
+}
+.qs-bar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:10px 16px;
+  background:var(--bg-inset);
+  border-bottom:1px solid var(--line);
+  font-size:12px;
+  color:var(--muted);
+}
+.qs-bar span{font-family:var(--font-mono)}
+.quickstart pre{
+  margin:0;
+  padding:16px 18px;
+  font-family:var(--font-mono);
+  font-size:12.5px;
+  line-height:1.75;
+  color:var(--ink-2);
+  overflow-x:auto;
+}
+.dl-links{
+  margin-top:18px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:18px;
+  font-size:13px;
+  color:var(--muted);
+}
+.dl-links a{text-decoration:underline;text-underline-offset:4px}
+.dl-links a:hover{color:var(--ink)}
+
+/* Footer */
+footer{
+  margin-top:36px;
+  padding:28px 0 40px;
+  border-top:1px solid var(--line);
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:16px;
+  font-size:13px;
+  color:var(--subtle);
+}
+.foot-links{
+  display:flex;
+  flex-wrap:wrap;
+  gap:18px;
+}
+.foot-links a:hover{color:var(--ink)}
+
+@media(max-width:1024px){
+  .scenario-bar{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .platforms{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .span-7,.span-5,.span-6{grid-column:span 12}
+}
+@media(max-width:720px){
+  .wrap{padding:0 16px}
+  .nav-links{display:none}
+  .hero{padding:48px 0 28px}
+  .scenario-bar{grid-template-columns:1fr}
+  .lifecycle{grid-template-columns:1fr}
+  .platforms{grid-template-columns:1fr}
+  .bench-meta{flex-direction:column;align-items:flex-start;gap:2px}
+  .chrome-badge{display:none}
+  .address-bar{display:none}
+  #demo-frame{height:580px}
+}
+@media(prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .live-dot{animation:none}
+  .bar-fill,.btn,.ctrl-btn,.scenario-tab,.platform-card{transition:none}
 }
 </style>
 </head>
 <body>
-<nav>
-  <a class="brand" href="#">Memory Hub</a>
-  <div class="nav-links">
-    <a id="nav-highlights" href="#highlights">What's new</a>
-    <a id="nav-demo" href="#demo">Demo</a>
-    <a id="nav-downloads" href="#downloads">Downloads</a>
-    <a id="nav-docs" href="https://github.com/jz35/Memory-Hub/blob/main/docs/README.md">Docs</a>
-    <button id="lang" class="lang-btn" type="button">中文</button>
-    <a href="https://github.com/jz35/Memory-Hub">GitHub ↗</a>
+<div class="backdrop" aria-hidden="true"></div>
+
+<header class="site-header">
+  <div class="wrap nav">
+    <a class="brand" href="#">
+      <svg viewBox="0 0 36 36" fill="currentColor" aria-hidden="true">
+        <path d="M4 25V9a5 5 0 0 1 5-5h11v9a2 2 0 0 0 2 2h9v10a5 5 0 0 1-5 5h-4v-9a1 1 0 0 0-1.7-.7L17.5 24.5 14 21a1 1 0 0 0-1.7.7V30H9a5 5 0 0 1-5-5Z"/>
+        <path d="M22 4l9 9h-5a4 4 0 0 1-4-4V4Z" opacity=".72"/>
+      </svg>
+      <span>Memory Hub</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a id="nav-demo" href="#demo">Demo</a>
+      <a id="nav-perf" href="#performance">Performance</a>
+      <a id="nav-agents" href="#agents">Agents</a>
+      <a id="nav-downloads" href="#downloads">Downloads</a>
+      <a id="nav-docs" href="https://github.com/jz35/Memory-Hub/blob/main/docs/README.md">Docs</a>
+    </nav>
+    <div class="nav-controls">
+      <button type="button" class="ctrl-btn icon" id="theme-toggle" aria-label="Toggle color theme" title="Toggle color theme">
+        <svg id="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
+      <button type="button" class="ctrl-btn" id="lang-toggle" aria-label="Switch language">中文</button>
+      <a class="ctrl-btn" href="https://github.com/jz35/Memory-Hub" aria-label="GitHub repository">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.15-1.11-1.46-1.11-1.46-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.35 1.09 2.92.83.09-.65.35-1.09.63-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.5 9.5 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>
+        <span class="mono">GitHub</span>
+      </a>
+    </div>
   </div>
-</nav>
+</header>
 
-<main>
-  <header class="hero">
-    <small id="hero-badge" class="badge">V0.7.3 · MIT</small>
-    <h1 id="hero-title">One project. Many agents.</h1>
-    <p id="hero-lead" class="hero-lead">Search history, hand off tasks, and keep session context alive automatically across Codex, Claude Code, and Cursor — stored on your machine. Explore synthetic chats without installing anything or signing in.</p>
+<main class="wrap">
+  <section class="hero">
+    <span class="status-pill"><span class="live-dot" aria-hidden="true"></span><span id="hero-pill">v0.8.0 · Local-first · MIT</span></span>
+    <h1 id="hero-title">One project memory.<br>Every coding agent.</h1>
+    <p class="hero-lead" id="hero-lead">Search original transcripts, hand off verified context, and keep tasks alive across Codex, Cursor, Claude Code, and Antigravity — stored locally in SQLite + FTS5.</p>
     <div class="cta-row">
-      <a id="cta-demo" class="btn btn-primary" href="demo.html">Open full page demo ↗</a>
-      <a id="cta-download" class="btn btn-secondary" href="#downloads">Download v0.7.3 ↓</a>
+      <a class="btn btn-primary" id="cta-download" href="#downloads">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="cta-download-label">Download v0.8.0</span>
+      </a>
+      <a class="btn btn-secondary" id="cta-demo" href="demo.html?lang=en&amp;theme=dark" target="_blank" rel="noopener">
+        <span id="cta-demo-label">Open Fullscreen Demo</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+      </a>
     </div>
-  </header>
+    <div class="hero-agents" aria-label="Built-in agents">
+      <span class="agent-chip">
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M13.333 11.418c.367 0 .665.298.665.665 0 .367-.298.665-.665.665h-2.5a.665.665 0 0 1 0-1.33h2.5ZM6.741 7.347c.315-.189.723-.087.912.228l1.25 2.083c.126.21.126.474 0 .685l-1.25 2.083a.666.666 0 0 1-1.14-.685L7.557 10 6.513 8.259a.666.666 0 0 1 .228-.912Z"/><path fill-rule="evenodd" clip-rule="evenodd" d="M9.002 1.75c1.114 0 2.134.405 2.922 1.072.261-.047.531-.073.806-.073a4.522 4.522 0 0 1 4.447 5.326A4.522 4.522 0 0 1 15.255 15.255a4.522 4.522 0 0 1-7.179 1.922A4.522 4.522 0 0 1 2.823 11.924 4.522 4.522 0 0 1 4.744 4.743 4.522 4.522 0 0 1 9.002 1.75Zm0 1.328a3.194 3.194 0 0 0-3.087 2.367 3.194 3.194 0 0 0-1.9 5.816 3.194 3.194 0 0 0 3.256 4.662 3.194 3.194 0 0 0 6.814-1.368 3.194 3.194 0 0 0 1.901-5.816 3.194 3.194 0 0 0-3.257-4.662 3.194 3.194 0 0 0-3.727-.999Z"/></svg>
+        Codex
+      </span>
+      <span class="agent-chip">
+        <svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M12 1L22 7V18L12 23L2 18V7ZM4 8L12 20V12L20 8Z"/></svg>
+        Cursor
+      </span>
+      <span class="agent-chip">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 1h2l.6 10.4L23 11v2l-10.4.6L13 23h-2l-.6-10.4L1 13v-2l10.4-.6Z"/></svg>
+        Claude Code
+      </span>
+      <span class="agent-chip">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5C13.6 7.8 16.2 10.4 21.5 12C16.2 13.6 13.6 16.2 12 21.5C10.4 16.2 7.8 13.6 2.5 12C7.8 10.4 10.4 7.8 12 2.5Z"/></svg>
+        Antigravity
+      </span>
+      <span class="agent-chip mono" id="hero-custom">+ Custom JSONL</span>
+    </div>
+  </section>
 
-  <section id="highlights" aria-labelledby="highlights-title">
-    <div class="section-head">
-      <h2 id="highlights-title">What's new in v0.7.3</h2>
-      <p id="highlights-sub">Faster discovery, deterministic hooks, and cleaner reading across desktop and CLI.</p>
+  <!-- Interactive Desktop Window Stage -->
+  <section class="stage-section" id="demo" aria-label="Interactive product preview">
+    <div class="scenario-bar" role="tablist" aria-label="Demo scenarios">
+      <button type="button" class="scenario-tab" role="tab" aria-selected="true" data-section="conversations" data-session="codex:demo-0">
+        <span class="scenario-num">01</span>
+        <span class="scenario-label"><strong id="sc1-t">Editorial Reader</strong><span id="sc1-s">Code, KaTeX &amp; paged transcripts</span></span>
+      </button>
+      <button type="button" class="scenario-tab" role="tab" aria-selected="false" data-section="handoffs">
+        <span class="scenario-num">02</span>
+        <span class="scenario-label"><strong id="sc2-t">Cross-Agent Handoffs</strong><span id="sc2-s">Codex → Cursor &amp; Antigravity</span></span>
+      </button>
+      <button type="button" class="scenario-tab" role="tab" aria-selected="false" data-section="collaboration">
+        <span class="scenario-num">03</span>
+        <span class="scenario-label"><strong id="sc3-t">Collaboration Board</strong><span id="sc3-s">Scoped review &amp; task ledger</span></span>
+      </button>
+      <button type="button" class="scenario-tab" role="tab" aria-selected="false" data-section="tools">
+        <span class="scenario-num">04</span>
+        <span class="scenario-label"><strong id="sc4-t">4 Agents &amp; Hooks</strong><span id="sc4-s">5-capability matrix &amp; MCP preview</span></span>
+      </button>
     </div>
-    <div class="highlights">
-      <article class="card">
-        <span id="c1-tag" class="card-tag">Continuity</span>
-        <h3 id="c1-title">Automatic Agent Hooks &amp; Checkpoints</h3>
-        <p id="c1-body">Lifecycle hooks (SessionStart, UserPromptSubmit, Stop) for Codex, Claude Code, and Cursor pair zero-extra-LLM automatic checkpoints with optional semantic MCP checkpoints, direct loopback transport, and offline spool/cache resilience. Desktop installers bundle memory-hub-hook.</p>
-        <a id="c1-link" class="inline-link" href="https://github.com/jz35/Memory-Hub/blob/main/docs/guide/agent-hooks.md">Agent Hooks guide ↗</a>
+
+    <div class="window-frame">
+      <div class="window-chrome">
+        <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+        <div class="address-bar" id="window-url">memory-hub://atlas-console/conversations</div>
+        <div class="chrome-right">
+          <span class="chrome-badge" id="window-badge">Synthetic · Local CSP</span>
+          <a class="chrome-link" id="window-open" href="demo.html?lang=en&amp;theme=dark" target="_blank" rel="noopener">
+            <span id="window-open-label">Pop out</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+          </a>
+        </div>
+      </div>
+      <iframe id="demo-frame" title="Memory Hub v0.8.0 Interactive Demo" src="demo.html?lang=en&amp;theme=dark&amp;section=conversations&amp;session=codex:demo-0" loading="eager"></iframe>
+    </div>
+  </section>
+
+  <!-- Performance & Architecture Bento -->
+  <section class="section" id="performance">
+    <div class="section-head">
+      <div>
+        <div class="eyebrow" id="perf-eyebrow">Architecture &amp; Telemetry</div>
+        <h2 id="perf-title">Built for zero-friction local scale.</h2>
+      </div>
+      <p id="perf-sub">Every hot path measured before and after v0.8.0. No background cloud indexing, no full-directory churn on append.</p>
+    </div>
+
+    <div class="bento">
+      <!-- Benchmark Card -->
+      <article class="bento-card span-7">
+        <div class="bento-head">
+          <div>
+            <h3 id="bench-title">v0.7.3 → v0.8.0 Hot-Path Benchmarks</h3>
+            <p id="bench-sub">Scale-S (3 sources, 100 files, 10,000 messages) &amp; Scale-M (100,000 messages)</p>
+          </div>
+          <span class="metric-pill">13–21×</span>
+        </div>
+        <div class="bench-list">
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong id="b1-label">Single-file append P50</strong>
+              <span class="bench-vals"><span>191.6 ms</span> → <span class="now">9.13 ms</span> <span class="gain">21.0×</span></span>
+            </div>
+            <div class="bar-pair">
+              <div class="bar-track"><div class="bar-fill old" style="width:100%"></div></div>
+              <div class="bar-track"><div class="bar-fill new" style="width:4.8%"></div></div>
+            </div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong id="b2-label">Single-file append P95</strong>
+              <span class="bench-vals"><span>214.5 ms</span> → <span class="now">10.93 ms</span> <span class="gain">19.6×</span></span>
+            </div>
+            <div class="bar-pair">
+              <div class="bar-track"><div class="bar-fill old" style="width:100%"></div></div>
+              <div class="bar-track"><div class="bar-fill new" style="width:5.1%"></div></div>
+            </div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong id="b3-label">FTS5 search (warm)</strong>
+              <span class="bench-vals"><span>20.75 ms</span> → <span class="now">~1.6 ms</span> <span class="gain">13.0×</span></span>
+            </div>
+            <div class="bar-pair">
+              <div class="bar-track"><div class="bar-fill old" style="width:100%"></div></div>
+              <div class="bar-track"><div class="bar-fill new" style="width:7.7%"></div></div>
+            </div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong id="b4-label">Warm idempotent rescan</strong>
+              <span class="bench-vals"><span>179.0 ms</span> → <span class="now">19.6 ms</span> <span class="gain">9.1×</span></span>
+            </div>
+            <div class="bar-pair">
+              <div class="bar-track"><div class="bar-fill old" style="width:100%"></div></div>
+              <div class="bar-track"><div class="bar-fill new" style="width:10.9%"></div></div>
+            </div>
+          </div>
+          <div class="bench-row">
+            <div class="bench-meta">
+              <strong id="b5-label">Scale-M (100K msgs) append P95</strong>
+              <span class="bench-vals"><span>target 500 ms</span> → <span class="now">20.58 ms</span> <span class="gain">24.3× under</span></span>
+            </div>
+            <div class="bar-pair">
+              <div class="bar-track"><div class="bar-fill old" style="width:100%"></div></div>
+              <div class="bar-track"><div class="bar-fill new" style="width:4.1%"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="bench-foot">
+          <span id="bench-note">Windows 11 · NTFS · Python 3.13.1 · SQLite 3.45.3 · 0 dir scans/append</span>
+          <a href="https://github.com/jz35/Memory-Hub/blob/main/docs/releases/release-0.8.0.md" id="bench-link">Full acceptance report ↗</a>
+        </div>
       </article>
-      <article class="card">
-        <span id="c2-tag" class="card-tag">Ingestion</span>
-        <h3 id="c2-title">Independent Source Controls &amp; Discovery</h3>
-        <p id="c2-body">Manage each data source independently with task-center import progress and pause/resume controls. Diagnostics are paginated, watch-folder updates no longer stop scans, and Codex discovery prioritizes known projects while reusing validated log headers.</p>
-        <a id="c2-link" class="inline-link" href="https://github.com/jz35/Memory-Hub/blob/main/CHANGELOG.md">View full changelog ↗</a>
+
+      <!-- 4 Agents & 5-Capability Matrix Card -->
+      <article class="bento-card span-5" id="agents">
+        <div class="bento-head">
+          <div>
+            <h3 id="cap-title">Unified 5-Capability Matrix</h3>
+            <p id="cap-sub">Separate collection, recall, handoff, execution, and review per project.</p>
+          </div>
+        </div>
+        <div class="cap-table-wrap">
+          <table class="cap-table">
+            <thead>
+              <tr>
+                <th id="th-agent">Agent</th>
+                <th title="Capture">Cap</th>
+                <th title="Recall">Rec</th>
+                <th title="Handoff">Hnd</th>
+                <th title="Execute">Exe</th>
+                <th title="Review">Rev</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="cap-agent"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M13.333 11.418c.367 0 .665.298.665.665 0 .367-.298.665-.665.665h-2.5a.665.665 0 0 1 0-1.33h2.5Z"/><path fill-rule="evenodd" clip-rule="evenodd" d="M9.002 1.75c1.114 0 2.134.405 2.922 1.072.261-.047.531-.073.806-.073a4.522 4.522 0 0 1 4.447 5.326A4.522 4.522 0 0 1 15.255 15.255a4.522 4.522 0 0 1-7.179 1.922A4.522 4.522 0 0 1 2.823 11.924 4.522 4.522 0 0 1 4.744 4.743 4.522 4.522 0 0 1 9.002 1.75Z"/></svg>Codex</span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+              </tr>
+              <tr>
+                <td><span class="cap-agent"><svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M12 1L22 7V18L12 23L2 18V7ZM4 8L12 20V12L20 8Z"/></svg>Cursor</span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+              </tr>
+              <tr>
+                <td><span class="cap-agent"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 1h2l.6 10.4L23 11v2l-10.4.6L13 23h-2l-.6-10.4L1 13v-2l10.4-.6Z"/></svg>Claude Code</span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+              </tr>
+              <tr>
+                <td><span class="cap-agent"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5C13.6 7.8 16.2 10.4 21.5 12C16.2 13.6 13.6 16.2 12 21.5C10.4 16.2 7.8 13.6 2.5 12C7.8 10.4 10.4 7.8 12 2.5Z"/></svg>Antigravity</span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot off" aria-label="Unavailable"></span></td>
+                <td><span class="dot off" aria-label="Unavailable"></span></td>
+              </tr>
+              <tr>
+                <td><span class="cap-agent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6M12 9v6"/></svg><span id="cap-custom">Custom JSONL</span></span></td>
+                <td><span class="dot on" aria-label="Supported"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+                <td><span class="dot opt" aria-label="Opt-in"></span></td>
+                <td><span class="dot off" aria-label="Unavailable"></span></td>
+                <td><span class="dot off" aria-label="Unavailable"></span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="cap-legend">
+          <span><i class="dot on"></i><span id="leg-on">Built-in</span></span>
+          <span><i class="dot opt"></i><span id="leg-opt">Policy opt-in</span></span>
+          <span><i class="dot off"></i><span id="leg-off">Not enabled</span></span>
+        </div>
       </article>
-      <article class="card">
-        <span id="c3-tag" class="card-tag">Experience &amp; MCP</span>
-        <h3 id="c3-title">Markdown Reader &amp; Tighter MCP Schemas</h3>
-        <p id="c3-body">Read both user and agent messages in Markdown with a conversation outline and saved reading positions. MCP search and read tools now enforce explicit Pydantic parameter bounds alongside new list_memory_tasks, get_task_context, and save_checkpoint tools.</p>
-        <a id="c3-link" class="inline-link" href="https://github.com/jz35/Memory-Hub/blob/main/docs/README.md">Read docs ↗</a>
+
+      <!-- Deterministic Hooks Card -->
+      <article class="bento-card span-6">
+        <div class="bento-head">
+          <div>
+            <h3 id="hook-title">Deterministic Lifecycle Hooks</h3>
+            <p id="hook-sub">Zero extra LLM calls. Bundled memory-hub-hook binary on all 3 platforms.</p>
+          </div>
+          <span class="metric-pill">250 ms</span>
+        </div>
+        <div class="lifecycle">
+          <div class="life-step">
+            <code>SessionStart</code>
+            <span id="h1-desc">Injects compact project overview and active tasks.</span>
+          </div>
+          <div class="life-step">
+            <code>PreInvocation</code>
+            <span id="h2-desc">Targeted context with per-turn debounce.</span>
+          </div>
+          <div class="life-step">
+            <code>Stop</code>
+            <span id="h3-desc">Automatic checkpoint + offline spool fallback.</span>
+          </div>
+        </div>
+        <div class="terminal-line"><span class="prompt">$</span>memory-hub-hook --data-dir ~/.memory-hub --tool antigravity</div>
+      </article>
+
+      <!-- Local-First Boundary Card -->
+      <article class="bento-card span-6">
+        <div class="bento-head">
+          <div>
+            <h3 id="arch-title">Local-First by Construction</h3>
+            <p id="arch-sub">Your transcripts stay on disk. Sync is strictly opt-in and project-scoped.</p>
+          </div>
+        </div>
+        <svg class="arch-svg" viewBox="0 0 520 132" fill="none" role="img" aria-label="Local logs feed SQLite and FTS5, serving the desktop reader, local MCP server, and optional sync">
+          <rect x="6" y="34" width="132" height="64" rx="10" fill="var(--bg-inset)" stroke="var(--line-strong)"/>
+          <text x="72" y="61" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="600" font-family="var(--font-sans)">Agent Logs</text>
+          <text x="72" y="79" text-anchor="middle" fill="var(--muted)" font-size="10.5" font-family="var(--font-mono)">JSONL · SQLite</text>
+
+          <path d="M140 66h38" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round"/>
+          <polygon points="178,66 171,62 171,70" fill="var(--accent)"/>
+
+          <rect x="182" y="24" width="152" height="84" rx="12" fill="var(--accent-dim)" stroke="var(--accent-border)"/>
+          <text x="258" y="55" text-anchor="middle" fill="var(--accent)" font-size="12.5" font-weight="650" font-family="var(--font-sans)">Memory Hub</text>
+          <text x="258" y="74" text-anchor="middle" fill="var(--ink-2)" font-size="10.5" font-family="var(--font-mono)">SQLite + FTS5</text>
+          <text x="258" y="91" text-anchor="middle" fill="var(--muted)" font-size="10" font-family="var(--font-mono)">127.0.0.1 loopback</text>
+
+          <path d="M336 48h38M336 66h38M336 84h38" stroke="var(--line-strong)" stroke-width="1.5" stroke-linecap="round"/>
+
+          <rect x="378" y="12" width="136" height="32" rx="7" fill="var(--bg-inset)" stroke="var(--line)"/>
+          <text x="446" y="32" text-anchor="middle" fill="var(--ink-2)" font-size="11.5" font-weight="550" font-family="var(--font-sans)">Desktop Reader</text>
+
+          <rect x="378" y="50" width="136" height="32" rx="7" fill="var(--bg-inset)" stroke="var(--line)"/>
+          <text x="446" y="70" text-anchor="middle" fill="var(--ink-2)" font-size="11.5" font-weight="550" font-family="var(--font-sans)">Local MCP Server</text>
+
+          <rect x="378" y="88" width="136" height="32" rx="7" fill="var(--bg-inset)" stroke="var(--line)" stroke-dasharray="4 3"/>
+          <text x="446" y="108" text-anchor="middle" fill="var(--muted)" font-size="11" font-family="var(--font-sans)">Optional E2E Sync</text>
+        </svg>
       </article>
     </div>
   </section>
 
-  <section id="demo" aria-labelledby="demo-title">
+  <!-- Downloads Section -->
+  <section class="section" id="downloads">
     <div class="section-head">
-      <h2 id="demo-title">Interactive demo</h2>
-      <p id="demo-sub">Synthetic data in your browser. No login or local install required.</p>
+      <div>
+        <div class="eyebrow" id="dl-eyebrow">Desktop Installers</div>
+        <h2 id="dl-title">Download Memory Hub</h2>
+      </div>
+      <p id="dl-sub">Every package bundles the standalone <code class="mono">memory-hub-hook</code> helper. Verify SHA-256 before installing.</p>
     </div>
-    <p id="demo-hint" class="demo-hint"><strong>Try it:</strong> Search for <code>verification code</code> to see why the expiry moved from ten minutes to five, then open <strong>Handoffs</strong> to check who picked up the 300-second boundary test.</p>
-    <iframe title="Memory Hub · Interactive demo" src="demo.html"></iframe>
-  </section>
 
-  <section id="downloads" aria-labelledby="downloads-title">
     <div class="release-bar">
-      <h2 id="downloads-title">Downloads</h2>
-      <select id="release-select" aria-label="Release" hidden></select>
+      <label class="sr-only" for="release-pick" id="pick-label">Select release</label>
+      <select id="release-pick"></select>
+      <span class="release-status mono" id="release-status"></span>
     </div>
-    <p id="downloads-sub" class="section-note">Quit Memory Hub before upgrading and verify the matching SHA-256 checksum. Desktop packages include memory-hub-hook.</p>
-    <div id="state" role="status" aria-live="polite"></div>
-    <div class="platforms"></div>
-    <div class="links">
-      <a id="link-notes" href="https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3">v0.7.3 · Release notes</a>
+
+    <div class="platforms" id="platform-grid"></div>
+
+    <div class="quickstart">
+      <div class="qs-bar">
+        <span id="qs-title">Run synthetic demo from source (Python 3.11+)</span>
+        <button type="button" class="ctrl-btn" id="copy-cli">Copy</button>
+      </div>
+      <pre id="cli-snippet">git clone https://github.com/jz35/Memory-Hub.git &amp;&amp; cd Memory-Hub
+python -m venv .venv &amp;&amp; . .venv/bin/activate
+pip install -e . "setuptools&lt;81" &amp;&amp; python scripts/create_demo.py
+memory-hub --data-dir .memory-hub-demo serve</pre>
+    </div>
+
+    <div class="dl-links">
+      <a id="link-notes" href="https://github.com/jz35/Memory-Hub/releases/tag/v0.8.0">v0.8.0 release notes</a>
+      <a id="link-source" href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.8.0.zip">Source ZIP</a>
       <a id="link-hooks" href="https://github.com/jz35/Memory-Hub/blob/main/docs/guide/agent-hooks.md">Agent Hooks guide</a>
       <a id="link-all" href="https://github.com/jz35/Memory-Hub/releases">All releases</a>
-      <a id="link-source" href="https://github.com/jz35/Memory-Hub/archive/refs/tags/v0.7.3.zip">v0.7.3 · Source ZIP</a>
-      <a id="link-run" href="https://github.com/jz35/Memory-Hub#demo">Run from source</a>
     </div>
   </section>
 </main>
 
-<footer>
-  <a href="LICENSE">MIT</a>
-  <a id="footer-notices" href="THIRD_PARTY_NOTICES.txt">Third-party notices</a>
-  <a id="footer-security" href="https://github.com/jz35/Memory-Hub/blob/main/SECURITY.md">Security</a>
+<footer class="wrap">
+  <span class="mono">Memory Hub · MIT License</span>
+  <div class="foot-links">
+    <a href="https://github.com/jz35/Memory-Hub">GitHub</a>
+    <a id="foot-sec" href="https://github.com/jz35/Memory-Hub/blob/main/SECURITY.md">Security</a>
+    <a id="foot-notices" href="THIRD_PARTY_NOTICES.txt">Third-party notices</a>
+    <a id="foot-report" href="https://github.com/jz35/Memory-Hub/issues/new/choose">Issues</a>
+  </div>
 </footer>
 
 <script>
-const root = 'https://github.com/jz35/Memory-Hub';
-const pick = document.getElementById('release-select');
-const grid = document.querySelector('.platforms');
-const langBtn = document.getElementById('lang');
-const bundled = ['v0.7.3', 'v0.7.2', 'v0.7.1', 'v0.7.0'].map(tag_name => ({
-  tag_name,
-  prerelease: false,
-  assets: [
-    'MemoryHub-Windows-x64.zip',
-    'MemoryHub-macOS-arm64.zip',
-    'MemoryHub-macOS-x86_64.zip',
-    'MemoryHub-' + tag_name + '-Linux-amd64.deb'
-  ].flatMap(n => [n, n + '.sha256']).map(name => ({
-    name,
-    state: 'uploaded',
-    browser_download_url: root + '/releases/download/' + tag_name + '/' + name
-  }))
-}));
-
-let releases = bundled;
-let phase = 'loading';
-let selectedTag = null;
-
-const platforms = [
-  ['Windows · x64', /windows.*(?:x64|amd64).*\.(zip|msi|exe)$/i, 'windows', ['完整解压后运行 Install.cmd', 'Extract ZIP and run Install.cmd']],
-  ['macOS · Apple Silicon', /macos.*(?:arm64|aarch64).*\.(zip|dmg|pkg)$/i, 'macos', ['临时签名，未经 Apple 公证', 'Ad hoc signed, not notarized']],
-  ['macOS · Intel', /macos.*(?:x86_64|x64).*\.(zip|dmg|pkg)$/i, 'macos', ['临时签名，未经 Apple 公证', 'Ad hoc signed, not notarized']],
-  ['Linux · amd64', /linux.*(?:amd64|x64).*\.deb$/i, null, ['已在 Ubuntu 24.04 验证 (.deb)', 'Tested on Ubuntu 24.04 (.deb)']]
+const REPO = 'https://github.com/jz35/Memory-Hub';
+const BUNDLED_RELEASES = [
+  {
+    tag_name: 'v0.8.0',
+    prerelease: false,
+    assets: [
+      {name: 'MemoryHub-Windows-x64.zip', sha256: 'f3587a5015e630957e33a7c49229d036e6de48986b1d98dde76ba8a755abc78f', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-Windows-x64.zip`},
+      {name: 'MemoryHub-Windows-x64.zip.sha256', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-Windows-x64.zip.sha256`},
+      {name: 'MemoryHub-macOS-arm64.zip', sha256: 'cc43752f7c5ad041427187bd8b3f58e869c28110744c40737d3c1c7420f9bc72', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-macOS-arm64.zip`},
+      {name: 'MemoryHub-macOS-arm64.zip.sha256', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-macOS-arm64.zip.sha256`},
+      {name: 'MemoryHub-macOS-x86_64.zip', sha256: 'f5a0ac659c0124373c0cde5583c44a1bece84d01f87af148cc4be47b7152925e', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-macOS-x86_64.zip`},
+      {name: 'MemoryHub-macOS-x86_64.zip.sha256', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-macOS-x86_64.zip.sha256`},
+      {name: 'MemoryHub-v0.8.0-Linux-amd64.deb', sha256: 'd60ddf972a9e481527c41b7fb9233f3ca80e708a1f8377682a45b6c3e8ff46ef', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-v0.8.0-Linux-amd64.deb`},
+      {name: 'MemoryHub-v0.8.0-Linux-amd64.deb.sha256', browser_download_url: `${REPO}/releases/download/v0.8.0/MemoryHub-v0.8.0-Linux-amd64.deb.sha256`},
+    ],
+  },
 ];
 
-const copy = {
+const PLATFORMS = [
+  {key: 'win', name: 'Windows x64', short: 'Windows-x64.zip', pattern: /^MemoryHub-Windows-x64\.zip$/, guide: 'windows', note: ['Windows 10/11 · 解压后运行 Install.cmd', 'Windows 10/11 · Extract and run Install.cmd']},
+  {key: 'mac-arm', name: 'macOS Apple Silicon', short: 'macOS-arm64.zip', pattern: /^MemoryHub-macOS-arm64\.zip$/, guide: 'macos', note: ['M 系列芯片 · 临时签名，未经公证', 'Apple Silicon · Ad hoc signed']},
+  {key: 'mac-x64', name: 'macOS Intel', short: 'macOS-x86_64.zip', pattern: /^MemoryHub-macOS-x86_64\.zip$/, guide: 'macos', note: ['Intel Mac · 临时签名，未经公证', 'Intel Mac · Ad hoc signed']},
+  {key: 'linux', name: 'Linux amd64 (.deb)', short: 'Linux-amd64.deb', pattern: /^MemoryHub-v.+-Linux-amd64\.deb$/, guide: '', note: ['Ubuntu 24.04 验证 · 内置 hook 程序', 'Tested on Ubuntu 24.04 · Bundles hook']},
+];
+
+const I18N = {
   en: {
     langBtn: '中文',
-    navHighlights: "What's new",
-    navDemo: 'Demo',
-    navDownloads: 'Downloads',
-    navDocs: 'Docs',
-    heroTitle: 'One project. Many agents.',
-    heroLead: 'Search history, hand off tasks, and keep session context alive automatically across Codex, Claude Code, and Cursor — stored on your machine. Explore synthetic chats without installing anything or signing in.',
-    ctaDemo: 'Open full page demo ↗',
-    highlightsTitle: "What's new in v0.7.3",
-    highlightsSub: 'Faster discovery, deterministic hooks, and cleaner reading across desktop and CLI.',
-    c1Tag: 'Continuity',
-    c1Title: 'Automatic Agent Hooks & Checkpoints',
-    c1Body: 'Lifecycle hooks (SessionStart, UserPromptSubmit, Stop) for Codex, Claude Code, and Cursor pair zero-extra-LLM automatic checkpoints with optional semantic MCP checkpoints, direct loopback transport, and offline spool/cache resilience. Desktop installers bundle memory-hub-hook.',
-    c1Link: 'Agent Hooks guide ↗',
-    c2Tag: 'Ingestion',
-    c2Title: 'Independent Source Controls & Discovery',
-    c2Body: 'Manage each data source independently with task-center import progress and pause/resume controls. Diagnostics are paginated, watch-folder updates no longer stop scans, and Codex discovery prioritizes known projects while reusing validated log headers.',
-    c2Link: 'View full changelog ↗',
-    c3Tag: 'Experience & MCP',
-    c3Title: 'Markdown Reader & Tighter MCP Schemas',
-    c3Body: 'Read both user and agent messages in Markdown with a conversation outline and saved reading positions. MCP search and read tools now enforce explicit Pydantic parameter bounds alongside new list_memory_tasks, get_task_context, and save_checkpoint tools.',
-    c3Link: 'Read docs ↗',
-    demoTitle: 'Interactive demo',
-    demoSub: 'Synthetic data in your browser. No login or local install required.',
-    demoHint: '<strong>Try it:</strong> Search for <code>verification code</code> to see why the expiry moved from ten minutes to five, then open <strong>Handoffs</strong> to check who picked up the 300-second boundary test.',
-    downloadsTitle: 'Downloads',
-    downloadsSub: 'Quit Memory Hub before upgrading and verify the matching SHA-256 checksum. Desktop packages include memory-hub-hook.',
-    selectLabel: 'Release',
-    linkHooks: 'Agent Hooks guide',
-    linkAll: 'All releases',
-    linkRun: 'Run from source',
-    footerNotices: 'Third-party notices',
-    footerSecurity: 'Security',
-    installGuide: 'Install guide',
-    sourceGuide: 'Source guide',
-    unavailable: 'Unavailable for this version',
-    preRelease: ' · Pre-release',
-    releaseNotes: ' · Release notes',
-    sourceZip: ' · Source ZIP',
-    downloadCta: tag => 'Download ' + tag + ' ↓',
-    checking: 'Checking for newer releases…',
-    error: 'Unable to check for newer releases; showing known versions.',
-    noStable: 'No complete stable release found; check All releases.'
+    navDemo: 'Demo', navPerf: 'Performance', navAgents: 'Agents', navDownloads: 'Downloads', navDocs: 'Docs',
+    heroTitle: 'One project memory.<br>Every coding agent.',
+    heroLead: 'Search original transcripts, hand off verified context, and keep tasks alive across Codex, Cursor, Claude Code, and Antigravity — stored locally in SQLite + FTS5.',
+    ctaDl: tag => `Download ${tag}`, ctaDemo: 'Open Fullscreen Demo', heroCustom: '+ Custom JSONL',
+    sc: [['Editorial Reader', 'Code, KaTeX & paged transcripts'], ['Cross-Agent Handoffs', 'Codex → Cursor & Antigravity'], ['Collaboration Board', 'Scoped review & task ledger'], ['4 Agents & Hooks', '5-capability matrix & MCP preview']],
+    winBadge: 'Synthetic · Local CSP', winOpen: 'Pop out',
+    perfEyebrow: 'Architecture & Telemetry', perfTitle: 'Built for zero-friction local scale.',
+    perfSub: 'Every hot path measured before and after v0.8.0. No background cloud indexing, no full-directory churn on append.',
+    benchTitle: 'v0.7.3 → v0.8.0 Hot-Path Benchmarks',
+    benchSub: 'Scale-S (3 sources, 100 files, 10,000 messages) & Scale-M (100,000 messages)',
+    bLabels: ['Single-file append P50', 'Single-file append P95', 'FTS5 search (warm)', 'Warm idempotent rescan', 'Scale-M (100K msgs) append P95'],
+    benchNote: 'Windows 11 · NTFS · Python 3.13.1 · SQLite 3.45.3 · 0 dir scans/append',
+    benchLink: 'Full acceptance report ↗',
+    capTitle: 'Unified 5-Capability Matrix', capSub: 'Separate collection, recall, handoff, execution, and review per project.',
+    thAgent: 'Agent', capCustom: 'Custom JSONL', legOn: 'Built-in', legOpt: 'Policy opt-in', legOff: 'Not enabled',
+    hookTitle: 'Deterministic Lifecycle Hooks', hookSub: 'Zero extra LLM calls. Bundled memory-hub-hook binary on all 3 platforms.',
+    hDesc: ['Injects compact project overview and active tasks.', 'Targeted context with per-turn debounce.', 'Automatic checkpoint + offline spool fallback.'],
+    archTitle: 'Local-First by Construction', archSub: 'Your transcripts stay on disk. Sync is strictly opt-in and project-scoped.',
+    dlEyebrow: 'Desktop Installers', dlTitle: 'Download Memory Hub',
+    dlSub: 'Every package bundles the standalone memory-hub-hook helper. Verify SHA-256 before installing.',
+    recommended: 'Recommended', downloadBtn: 'Download', guide: 'Install guide', srcGuide: 'Source setup',
+    copySha: 'Copy SHA-256', copied: 'Copied', unavailable: 'Pending build',
+    notesSuffix: ' release notes', sourceZip: ' source ZIP',
+    linkHooks: 'Agent Hooks guide', linkAll: 'All releases',
+    qsTitle: 'Run synthetic demo from source (Python 3.11+)', copy: 'Copy',
+    footSec: 'Security', footNotices: 'Third-party notices', footReport: 'Issues',
+    loading: 'Checking GitHub Releases…', offline: 'Showing bundled v0.8.0 metadata',
   },
   zh: {
-    langBtn: 'English',
-    navHighlights: '新版亮点',
-    navDemo: '在线演示',
-    navDownloads: '下载安装包',
-    navDocs: '文档',
-    heroTitle: '一个项目，多个 Agent。',
-    heroLead: '在本机搜索项目历史、交接任务，并通过自动 Hook 在 Codex、Claude Code 和 Cursor 间延续会话上下文。无需安装或登录即可体验合成数据演示。',
-    ctaDemo: '全页体验演示 ↗',
-    highlightsTitle: 'v0.7.3 核心优化',
-    highlightsSub: '更快的日志发现、确定性生命周期 Hook 与更舒适的对话阅读体验。',
-    c1Tag: '连续性',
-    c1Title: '自动记忆 Hook 与双层检查点',
-    c1Body: '为 Codex、Claude Code 与 Cursor 提供 SessionStart / UserPromptSubmit / Stop 生命周期 Hook，结合 0 额外模型调用的自动检查点、MCP 语义检查点、直连回环快速传输与离线队列/缓存降级。三端安装包均已内置 memory-hub-hook。',
-    c1Link: '查看 Hook 指南 ↗',
-    c2Tag: '采集与发现',
-    c2Title: '独立数据源采集与发现提速',
-    c2Body: '各数据源支持独立控制、任务中心进度展示与暂停/恢复；诊断信息分页加载，切换监听目录不再中断扫描，Codex 日志发现优先检查已知项目并跨项目复用日志头。',
-    c2Link: '查看完整更新日志 ↗',
-    c3Tag: '阅读与 MCP',
-    c3Title: 'Markdown 阅读器与更严谨的 MCP 接口',
-    c3Body: '用户与 Agent 消息均支持 Markdown 渲染、目录大纲与阅读位置记忆；MCP 搜索与读取工具补充显式 Pydantic 参数范围约束，并新增 list_memory_tasks、get_task_context 与 save_checkpoint。',
-    c3Link: '阅读文档 ↗',
-    demoTitle: '交互式演示',
-    demoSub: '浏览器内合成数据演示，无需登录或本地安装。',
-    demoHint: '<strong>试一试：</strong>搜索 <code>verification code</code>，看看有效期为何从 10 分钟改为 5 分钟；再打开 <strong>Handoffs</strong>，查看谁接手了第 300 秒的边界测试。',
-    downloadsTitle: '下载安装包',
-    downloadsSub: '升级前请退出 Memory Hub 并核对 SHA-256 校验值。三端桌面安装包均已内置 memory-hub-hook。',
-    selectLabel: '选择版本',
-    linkHooks: 'Hook 使用指南',
-    linkAll: '全部版本',
-    linkRun: '从源码运行',
-    footerNotices: '第三方许可',
-    footerSecurity: '安全说明',
-    installGuide: '安装指南',
-    sourceGuide: '源码运行指南',
-    unavailable: '此版本未提供',
-    preRelease: ' · 预发布',
-    releaseNotes: ' · 发布说明',
-    sourceZip: ' · 源码 ZIP',
-    downloadCta: tag => '下载 ' + tag + ' ↓',
-    checking: '正在查询最新版本…',
-    error: '暂时无法查询最新版本，正在显示已知版本。',
-    noStable: '未找到完整稳定版，请查看全部版本。'
-  }
+    langBtn: 'EN',
+    navDemo: '交互演示', navPerf: '性能基准', navAgents: 'Agent', navDownloads: '下载', navDocs: '文档',
+    heroTitle: '一套本机项目记忆，<br>接通所有编程 Agent。',
+    heroLead: '跨 Codex、Cursor、Claude Code 与 Antigravity 检索原始对话、交接已验证上下文并延续任务状态，全部保存在本机 SQLite + FTS5。',
+    ctaDl: tag => `下载 ${tag}`, ctaDemo: '全屏打开演示', heroCustom: '+ 自定义 JSONL',
+    sc: [['编辑风格阅读器', '代码高亮、KaTeX 与平滑翻页'], ['跨 Agent 交接', 'Codex → Cursor 与 Antigravity'], ['协作看板', '受限审查与任务账本'], ['四端接入与 Hook', '五维能力矩阵与 MCP 预览']],
+    winBadge: '合成数据 · 严格 CSP', winOpen: '新窗口',
+    perfEyebrow: '架构与性能实测', perfTitle: '为无感本机规模而生。',
+    perfSub: '关键热路径在 v0.8.0 前后均经实测对比：无云端索引，追加写入零全目录扫描。',
+    benchTitle: 'v0.7.3 → v0.8.0 热路径实测',
+    benchSub: 'Scale-S（3 来源 / 100 文件 / 1 万条消息）与 Scale-M（10 万条消息）',
+    bLabels: ['单文件追加 P50', '单文件追加 P95', 'FTS5 搜索（热缓存）', '热态幂等重扫', 'Scale-M（10 万条）追加 P95'],
+    benchNote: 'Windows 11 · NTFS · Python 3.13.1 · SQLite 3.45.3 · 每次追加 0 次目录枚举',
+    benchLink: '完整验收报告 ↗',
+    capTitle: '统一五维能力矩阵', capSub: '按项目独立控制采集、召回、交接、执行与审查权限。',
+    thAgent: 'Agent', capCustom: '自定义 JSONL', legOn: '原生内置', legOpt: '按策略启用', legOff: '暂不支持',
+    hookTitle: '确定性生命周期 Hook', hookSub: '0 额外模型调用，三端安装包内置 memory-hub-hook。',
+    hDesc: ['会话启动时注入精简项目概况与活跃任务。', '按提问定向注入，同轮自动防抖。', '自动保存检查点并支持离线队列降级。'],
+    archTitle: '原生本机优先架构', archSub: '原始记录始终留在本机，跨设备同步严格按项目显式开启。',
+    dlEyebrow: '桌面安装包', dlTitle: '下载 Memory Hub',
+    dlSub: '三端安装包均已内置独立的 memory-hub-hook。安装前请核对 SHA-256。',
+    recommended: '推荐', downloadBtn: '下载安装包', guide: '安装指南', srcGuide: '源码运行',
+    copySha: '复制 SHA-256', copied: '已复制', unavailable: '待构建',
+    notesSuffix: ' 发布说明', sourceZip: ' 源码压缩包',
+    linkHooks: 'Agent Hook 指南', linkAll: '全部版本',
+    qsTitle: '从源码运行合成演示（Python 3.11+）', copy: '复制',
+    footSec: '安全说明', footNotices: '第三方许可', footReport: '反馈问题',
+    loading: '正在读取 GitHub Releases…', offline: '当前显示内置 v0.8.0 清单',
+  },
 };
 
-function assetsFor(r) {
-  return (r?.assets || []).filter(a =>
-    a.state === 'uploaded' &&
-    a.browser_download_url.startsWith(root + '/releases/download/' + encodeURIComponent(r.tag_name) + '/')
-  );
+function detectOS() {
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('win')) return 'win';
+  if (ua.includes('mac')) return 'mac-arm';
+  if (ua.includes('linux')) return 'linux';
+  return 'win';
 }
 
-function complete(r) {
-  const assets = assetsFor(r);
-  return platforms.every(([, pattern]) => {
-    const file = assets.find(a => pattern.test(a.name));
-    return file && assets.some(a => a.name === file.name + '.sha256');
-  });
+let lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+let theme = 'dark';
+try { theme = localStorage.getItem('mh-pages-theme') || 'dark'; } catch {}
+let section = 'conversations';
+let sessionId = 'codex:demo-0';
+let releases = BUNDLED_RELEASES.slice();
+let selectedTag = 'v0.8.0';
+let statusKey = 'loading';
+const recommendedKey = detectOS();
+
+const frame = document.getElementById('demo-frame');
+const pick = document.getElementById('release-pick');
+const grid = document.getElementById('platform-grid');
+
+const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+
+function demoUrl() {
+  const l = lang === 'zh' ? 'zh-CN' : 'en';
+  const params = new URLSearchParams({lang: l, theme, section});
+  if (sessionId && section === 'conversations') params.set('session', sessionId);
+  return 'demo.html?' + params.toString();
 }
 
-function stableVersion(r) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(r.tag_name);
-  return !r.prerelease && match ? match.slice(1).map(Number) : null;
+function syncLinks() {
+  const url = demoUrl();
+  document.getElementById('cta-demo').href = url;
+  document.getElementById('window-open').href = url;
+  setText('window-url', `memory-hub://atlas-console/${section}`);
 }
 
-function newestComplete() {
-  return releases.filter(r => stableVersion(r) && complete(r)).sort((a, b) => {
-    const x = stableVersion(a);
-    const y = stableVersion(b);
-    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2];
-  })[0];
-}
-
-function setText(id, value) {
-  document.getElementById(id).textContent = value;
-}
-
-function downloads() {
-  const cn = document.documentElement.lang === 'zh-CN';
-  const t = cn ? copy.zh : copy.en;
-  const recommended = newestComplete();
-  const r = releases.find(x => x.tag_name === selectedTag) || recommended || releases.find(x => !x.prerelease) || releases[0];
-
-  pick.hidden = !releases.length;
-  pick.setAttribute('aria-label', t.selectLabel);
-  pick.replaceChildren(...releases.map(item => new Option(item.tag_name + (item.prerelease ? t.preRelease : ''), item.tag_name)));
-  if (r) pick.value = r.tag_name;
-
-  setText('hero-badge', (recommended ? recommended.tag_name.toUpperCase() : 'MIT') + (recommended ? ' · MIT' : ''));
-  if (recommended) {
-    setText('cta-download', t.downloadCta(recommended.tag_name));
+function applyTheme(next) {
+  theme = next;
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('mh-pages-theme', next); } catch {}
+  const icon = document.getElementById('theme-icon');
+  if (next === 'dark') {
+    icon.innerHTML = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
+  } else {
+    icon.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>';
   }
+  if (frame.contentWindow) {
+    frame.contentWindow.postMessage({type: 'mh-demo', theme: next}, '*');
+  }
+  syncLinks();
+}
 
+function renderDownloads() {
+  const t = I18N[lang];
+  const r = releases.find(x => x.tag_name === selectedTag) || releases[0];
+  pick.replaceChildren(...releases.map(item => new Option(item.tag_name + (item.prerelease ? ' (pre)' : ''), item.tag_name)));
+  pick.value = r.tag_name;
+  setText('cta-download-label', t.ctaDl(r.tag_name));
+  setText('release-status', t[statusKey] || '');
   const notes = document.getElementById('link-notes');
-  const source = document.getElementById('link-source');
-  if (r) {
-    notes.href = root + '/releases/tag/' + encodeURIComponent(r.tag_name);
-    notes.textContent = r.tag_name + t.releaseNotes;
-    source.href = root + '/archive/refs/tags/' + encodeURIComponent(r.tag_name) + '.zip';
-    source.textContent = r.tag_name + t.sourceZip;
-  }
-
-  setText('state', phase === 'loading' ? t.checking : phase === 'error' ? t.error : !recommended ? t.noStable : '');
+  notes.href = `${REPO}/releases/tag/${encodeURIComponent(r.tag_name)}`;
+  notes.textContent = r.tag_name + t.notesSuffix;
+  const src = document.getElementById('link-source');
+  src.href = `${REPO}/archive/refs/tags/${encodeURIComponent(r.tag_name)}.zip`;
+  src.textContent = r.tag_name + t.sourceZip;
 
   grid.replaceChildren();
-  for (const [name, pattern, guide, notePair] of platforms) {
+  const assets = Array.isArray(r.assets) ? r.assets : [];
+  for (const p of PLATFORMS) {
     const card = document.createElement('div');
-    card.className = 'platform-card';
+    card.className = 'platform-card' + (p.key === recommendedKey ? ' recommended' : '');
+    const top = document.createElement('div');
+    top.className = 'plat-top';
     const title = document.createElement('strong');
-    title.textContent = name;
-    card.append(title);
-    const note = document.createElement('span');
-    note.className = 'platform-note';
-    note.textContent = cn ? notePair[0] : notePair[1];
-    card.append(note);
-    function addLink(label, url) {
-      const a = document.createElement('a');
-      a.textContent = label;
-      a.href = url;
-      card.append(a);
+    title.textContent = p.name;
+    top.append(title);
+    if (p.key === recommendedKey) {
+      const badge = document.createElement('span');
+      badge.className = 'rec-tag';
+      badge.textContent = t.recommended;
+      top.append(badge);
     }
-    const assets = assetsFor(r);
-    const file = assets.find(a => pattern.test(a.name));
+    const note = document.createElement('p');
+    note.className = 'plat-note';
+    note.textContent = lang === 'zh' ? p.note[0] : p.note[1];
+
+    const actions = document.createElement('div');
+    actions.className = 'plat-actions';
+    const file = assets.find(a => p.pattern.test(a.name));
     if (file) {
-      addLink(file.name, file.browser_download_url);
-      const sum = assets.find(a => a.name === file.name + '.sha256');
-      if (sum) addLink('SHA-256', sum.browser_download_url);
-    } else if (r) {
+      const dl = document.createElement('a');
+      dl.className = 'plat-dl';
+      dl.href = file.browser_download_url;
+      dl.title = file.name;
+      dl.textContent = `${t.downloadBtn} · ${p.short}`;
+      actions.append(dl);
+
+      const meta = document.createElement('div');
+      meta.className = 'plat-meta';
+      const sumAsset = assets.find(a => a.name === file.name + '.sha256');
+      if (sumAsset) {
+        const sumLink = document.createElement('a');
+        sumLink.href = sumAsset.browser_download_url;
+        sumLink.textContent = 'SHA-256';
+        meta.append(sumLink);
+      }
+      if (file.sha256 && !file.sha256.startsWith('__SHA_')) {
+        const cp = document.createElement('button');
+        cp.type = 'button';
+        cp.className = 'copy-sha';
+        cp.textContent = t.copySha;
+        cp.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(file.sha256);
+            cp.textContent = t.copied;
+            setTimeout(() => { cp.textContent = t.copySha; }, 1600);
+          } catch {}
+        };
+        meta.append(cp);
+      }
+      const guide = document.createElement('a');
+      guide.href = p.guide ? `${REPO}/blob/main/docs/guide/${p.guide}-desktop.md` : `${REPO}#demo`;
+      guide.textContent = p.guide ? t.guide : t.srcGuide;
+      meta.append(guide);
+      actions.append(meta);
+
+      if (file.sha256 && !file.sha256.startsWith('__SHA_')) {
+        const hl = document.createElement('div');
+        hl.className = 'hash-line';
+        hl.title = file.sha256;
+        hl.textContent = file.sha256.slice(0, 22) + '…' + file.sha256.slice(-8);
+        actions.append(hl);
+      }
+    } else {
       const missing = document.createElement('span');
+      missing.className = 'plat-note';
       missing.textContent = t.unavailable;
-      card.append(missing);
+      actions.append(missing);
     }
-    if (guide) addLink(t.installGuide, root + '/blob/main/docs/guide/' + guide + '-desktop.md');
-    else addLink(t.sourceGuide, root + '#demo');
+
+    card.append(top, note, actions);
     grid.append(card);
   }
 }
 
-function render(cn) {
-  document.documentElement.lang = cn ? 'zh-CN' : 'en';
-  const t = cn ? copy.zh : copy.en;
-  document.title = cn ? 'Memory Hub · 一个项目，多个 Agent。' : 'Memory Hub · One project. Many agents.';
-  setText('lang', t.langBtn);
-  setText('nav-highlights', t.navHighlights);
+function renderLang(reloadFrame = false) {
+  const t = I18N[lang];
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.title = lang === 'zh' ? 'Memory Hub · 一套本机项目记忆，接通所有编程 Agent。' : 'Memory Hub · One project memory. Every coding agent.';
+  setText('lang-toggle', t.langBtn);
   setText('nav-demo', t.navDemo);
+  setText('nav-perf', t.navPerf);
+  setText('nav-agents', t.navAgents);
   setText('nav-downloads', t.navDownloads);
   setText('nav-docs', t.navDocs);
-  setText('hero-title', t.heroTitle);
+  document.getElementById('hero-title').innerHTML = t.heroTitle;
   setText('hero-lead', t.heroLead);
-  setText('cta-demo', t.ctaDemo);
-  setText('highlights-title', t.highlightsTitle);
-  setText('highlights-sub', t.highlightsSub);
-  setText('c1-tag', t.c1Tag);
-  setText('c1-title', t.c1Title);
-  setText('c1-body', t.c1Body);
-  setText('c1-link', t.c1Link);
-  setText('c2-tag', t.c2Tag);
-  setText('c2-title', t.c2Title);
-  setText('c2-body', t.c2Body);
-  setText('c2-link', t.c2Link);
-  setText('c3-tag', t.c3Tag);
-  setText('c3-title', t.c3Title);
-  setText('c3-body', t.c3Body);
-  setText('c3-link', t.c3Link);
-  setText('demo-title', t.demoTitle);
-  setText('demo-sub', t.demoSub);
-  document.getElementById('demo-hint').innerHTML = t.demoHint;
-  setText('downloads-title', t.downloadsTitle);
-  setText('downloads-sub', t.downloadsSub);
+  setText('cta-demo-label', t.ctaDemo);
+  setText('hero-custom', t.heroCustom);
+  t.sc.forEach((pair, i) => { setText(`sc${i + 1}-t`, pair[0]); setText(`sc${i + 1}-s`, pair[1]); });
+  setText('window-badge', t.winBadge);
+  setText('window-open-label', t.winOpen);
+  setText('perf-eyebrow', t.perfEyebrow);
+  setText('perf-title', t.perfTitle);
+  setText('perf-sub', t.perfSub);
+  setText('bench-title', t.benchTitle);
+  setText('bench-sub', t.benchSub);
+  t.bLabels.forEach((label, i) => setText(`b${i + 1}-label`, label));
+  setText('bench-note', t.benchNote);
+  setText('bench-link', t.benchLink);
+  setText('cap-title', t.capTitle);
+  setText('cap-sub', t.capSub);
+  setText('th-agent', t.thAgent);
+  setText('cap-custom', t.capCustom);
+  setText('leg-on', t.legOn);
+  setText('leg-opt', t.legOpt);
+  setText('leg-off', t.legOff);
+  setText('hook-title', t.hookTitle);
+  setText('hook-sub', t.hookSub);
+  t.hDesc.forEach((d, i) => setText(`h${i + 1}-desc`, d));
+  setText('arch-title', t.archTitle);
+  setText('arch-sub', t.archSub);
+  setText('dl-eyebrow', t.dlEyebrow);
+  setText('dl-title', t.dlTitle);
+  setText('dl-sub', t.dlSub);
   setText('link-hooks', t.linkHooks);
   setText('link-all', t.linkAll);
-  setText('link-run', t.linkRun);
-  setText('footer-notices', t.footerNotices);
-  setText('footer-security', t.footerSecurity);
-  downloads();
+  setText('qs-title', t.qsTitle);
+  setText('copy-cli', t.copy);
+  setText('foot-sec', t.footSec);
+  setText('foot-notices', t.footNotices);
+  setText('foot-report', t.footReport);
+  syncLinks();
+  renderDownloads();
+  if (reloadFrame) frame.src = demoUrl();
 }
 
-pick.onchange = () => {
-  selectedTag = pick.value;
-  downloads();
+document.querySelectorAll('.scenario-tab').forEach(tab => {
+  tab.onclick = () => {
+    document.querySelectorAll('.scenario-tab').forEach(x => x.setAttribute('aria-selected', 'false'));
+    tab.setAttribute('aria-selected', 'true');
+    section = tab.dataset.section || 'conversations';
+    sessionId = tab.dataset.session || '';
+    syncLinks();
+    if (frame.contentWindow) {
+      frame.contentWindow.postMessage({type: 'mh-demo', section, sessionId: sessionId || undefined}, '*');
+    }
+  };
+});
+
+document.getElementById('theme-toggle').onclick = () => applyTheme(theme === 'dark' ? 'light' : 'dark');
+document.getElementById('lang-toggle').onclick = () => {
+  lang = lang === 'en' ? 'zh' : 'en';
+  renderLang(true);
+};
+pick.onchange = () => { selectedTag = pick.value; renderDownloads(); };
+document.getElementById('copy-cli').onclick = async () => {
+  const btn = document.getElementById('copy-cli');
+  try {
+    await navigator.clipboard.writeText(document.getElementById('cli-snippet').textContent);
+    btn.textContent = I18N[lang].copied;
+    setTimeout(() => { btn.textContent = I18N[lang].copy; }, 1600);
+  } catch {}
 };
 
-Promise.resolve()
-  .then(() => fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=100', {
-    credentials: 'omit',
-    signal: AbortSignal.timeout(9000)
-  }))
-  .then(r => {
-    if (!r.ok) throw Error();
-    return r.json();
-  })
+applyTheme(theme);
+renderLang(true);
+
+fetch('https://api.github.com/repos/jz35/Memory-Hub/releases?per_page=30', {
+  credentials: 'omit',
+  signal: AbortSignal.timeout(8000),
+})
+  .then(r => { if (!r.ok) throw Error(); return r.json(); })
   .then(rows => {
-    const available = rows.filter(r => !r.draft && assetsFor(r).some(a => platforms.some(p => p[1].test(a.name))));
-    releases = available.concat(bundled.filter(r => !rows.some(a => a.tag_name === r.tag_name)));
-    phase = 'ready';
-    downloads();
+    const valid = rows.filter(r => !r.draft && Array.isArray(r.assets) && r.assets.some(a => PLATFORMS.some(p => p.pattern.test(a.name))));
+    if (valid.length) {
+      const merged = valid.map(r => {
+        const bundled = BUNDLED_RELEASES.find(b => b.tag_name === r.tag_name);
+        if (!bundled) return r;
+        return {
+          ...r,
+          assets: r.assets.map(a => {
+            const ba = bundled.assets.find(x => x.name === a.name);
+            return ba && ba.sha256 ? {...a, sha256: ba.sha256} : a;
+          }),
+        };
+      });
+      for (const b of BUNDLED_RELEASES) {
+        if (!merged.some(r => r.tag_name === b.tag_name)) merged.push(b);
+      }
+      releases = merged;
+      selectedTag = releases[0].tag_name;
+    }
+    statusKey = '';
+    renderDownloads();
   })
   .catch(() => {
-    phase = 'error';
-    downloads();
+    statusKey = 'offline';
+    renderDownloads();
   });
-
-langBtn.onclick = () => render(document.documentElement.lang === 'en');
-render(false);
 </script>
 </body>
 </html>
