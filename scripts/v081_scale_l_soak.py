@@ -33,9 +33,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from memory_hub.ingestion.collector import Collector
-from memory_hub.models import Source
-from memory_hub.storage.store import HubStore
+from memory_hub.ingestion.collector import Collector  # noqa: E402
+from memory_hub.models import Source  # noqa: E402
+from memory_hub.storage.store import HubStore  # noqa: E402
 
 
 def _pct(values: list[float]) -> dict[str, float]:

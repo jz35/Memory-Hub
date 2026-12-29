@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 from datetime import datetime, timezone
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -26,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from memory_hub.modules.handoff.public import (
+from memory_hub.modules.handoff.public import (  # noqa: E402
     EvidenceItem,
     RequirementVersion,
     SqliteHandoffPort,
@@ -36,7 +35,7 @@ from memory_hub.modules.handoff.public import (
     build_structured_handoff_use_case,
     rebuild_chained_handoff,
 )
-from memory_hub.storage.store import HubStore
+from memory_hub.storage.store import HubStore  # noqa: E402
 
 
 def _estimate_tokens(text: str) -> int:
@@ -446,10 +445,11 @@ def run_takeover_eval() -> dict:
                     )
                 port.save_structured_handoff(sh)
 
+                cur_head, cur_digest = sh.binding.git_head, sh.binding.workspace_digest
                 probe = (
                     (lambda _p, _t: {"git_head": "head-moved", "workspace_digest": "sha256:moved"})
                     if case.get("drift")
-                    else (lambda _p, _t: {"git_head": sh.binding.git_head, "workspace_digest": sh.binding.workspace_digest})
+                    else (lambda _p, _t, _h=cur_head, _d=cur_digest: {"git_head": _h, "workspace_digest": _d})
                 )
                 t0 = time.perf_counter()
                 packed = build_structured_handoff_use_case(store, enabled=True, workspace_probe=probe).execute(
