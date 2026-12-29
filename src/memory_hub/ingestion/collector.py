@@ -12,8 +12,9 @@ from watchfiles import awatch
 from ..models import Event
 from ..modules.agents.public import (
     AdapterSource,
-    AntigravityCaptureAdapter,
+    AgentRegistry,
     SessionRef,
+    build_default_agent_registry,
     checkpoint_from_legacy_dict,
     checkpoint_to_legacy_dict,
     lookup_antigravity_summary,
@@ -60,16 +61,40 @@ class Collector:
         *,
         targeted_scheduling: bool = True,
         scheduler: TargetedScheduler | None = None,
+        registry: AgentRegistry | None = None,
+        use_adapter_registry: bool = True,
     ):
         self.store, self.sources, self.record_limit = store, sources, record_limit
         self.discovery, self.scout = discovery, scout
         self.targeted_scheduling = targeted_scheduling
         self.scheduler = scheduler or TargetedScheduler()
+        self.use_adapter_registry = use_adapter_registry
+        self.registry = registry if registry is not None else build_default_agent_registry(store=store)
         self.stop = asyncio.Event()
         self._scan_lock = asyncio.Lock()
         self.scan_requested = asyncio.Event()
         self._targeted_ready = asyncio.Event()
         self._root_resolve_cache: dict[str, Path] = {}
+
+    def _capture_adapter_for(self, source):
+        if not self.use_adapter_registry or self.registry is None:
+            return None
+        return self.registry.resolve_capture_for_source(source.tool, source.custom_spec)
+
+    @staticmethod
+    def _adapter_source(source, root: Path) -> AdapterSource:
+        filt = (source.project_filter,) if isinstance(source.project_filter, str) else source.project_filter
+        return AdapterSource(
+            agent_id=source.tool,
+            path=str(root),
+            source_id=f"{source.tool}:{root}",
+            project_id=source.project_id,
+            enabled=source.enabled,
+            project_filter=filt,
+            authorized_root=source.authorized_root,
+            root_identity=source.root_identity,
+            options={"custom_spec": dict(source.custom_spec)} if source.custom_spec else {},
+        )
 
     def _resolve_root(self, raw: str | Path) -> Path:
         key = str(raw)
@@ -137,7 +162,12 @@ class Collector:
                 continue
             matches = self._match_sources_for_path(resolved, sources, root_cache)
             for source, root in matches:
-                if source.tool == "antigravity":
+                adapter = self._capture_adapter_for(source)
+                if adapter is not None:
+                    spec = adapter.watch_spec(self._adapter_source(source, root))
+                    if not spec.matches_path(resolved):
+                        continue
+                elif source.tool == "antigravity":
                     if resolved.name not in ("transcript.jsonl", "transcript_full.jsonl"):
                         continue
                     if resolved.name == "transcript_full.jsonl" and (resolved.parent / "transcript.jsonl").is_file():
@@ -300,12 +330,33 @@ class Collector:
             return
         if not root.is_dir():
             return
-        if source.tool == "antigravity":
-            adapter = AntigravityCaptureAdapter()
-            for session in adapter.enumerate(AdapterSource(agent_id="antigravity", path=str(root))):
+        adapter = self._capture_adapter_for(source)
+        if adapter is not None:
+            spec = adapter.watch_spec(self._adapter_source(source, root))
+            ignore_dirs = set(spec.ignore_dirs)
+            for path in root.rglob("*"):
                 if self.stop.is_set():
                     return
-                yield Path(session.path)
+                if path.is_symlink():
+                    continue
+                if ignore_dirs and any(part in ignore_dirs for part in path.relative_to(root).parts[:-1]):
+                    continue
+                if spec.supports_archives and path.name.endswith(".jsonl.zst"):
+                    logical = logical_jsonl(path)
+                    try:
+                        if logical.is_file() or not path.resolve().is_relative_to(root):
+                            continue
+                    except OSError:
+                        continue
+                    yield logical
+                    continue
+                if not path.is_file() or not spec.matches_path(path):
+                    continue
+                if path.suffix not in (".jsonl", ".txt"):
+                    continue
+                yield path
+            return
+        if source.tool == "antigravity":
             return
         for path in root.rglob("*"):
             if self.stop.is_set():
@@ -365,49 +416,171 @@ class Collector:
                 return archived, True
         return path, False
 
-    def _sync_antigravity(self, source, path, *, cp_cache=None):
+    def _sync_via_adapter(self, adapter, source, path, *, cp_cache=None):
+        """Unified capture sync path routing every registered agent through CaptureAdapter."""
         root = self._resolve_root(source.authorized_root or source.path)
         if root.is_file():
             root = root.parent
-        resolved_str = str(path) if (cp_cache is not None and path.is_absolute() and not source.authorized_root) else str(path.resolve())
-        key = "antigravity:" + resolved_str
+        resolved_str = (
+            str(path)
+            if (cp_cache is not None and path.is_absolute() and not source.authorized_root)
+            else str(path.resolve())
+        )
+        key = source.tool + ":" + resolved_str
         cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
-        adapter = AntigravityCaptureAdapter()
-        ad_source = AdapterSource(agent_id="antigravity", path=str(root))
-        # Derive stable conversation ID skipping .system_generated/logs segments.
-        cur = path.parent
-        native_sid = cur.name
-        while cur != root and cur.is_relative_to(root):
-            if cur.name not in (".system_generated", "logs"):
-                native_sid = cur.name
-                break
-            cur = cur.parent
-        _summary_paths, parent_id, summary_db_mtime = lookup_antigravity_summary(root, native_sid)
-        stat = path.stat()
+        if cp.get("quarantined"):
+            detail = (
+                "自定义 JSONL 日志须增量追加，文件改写或替换已隔离。"
+                if source.custom_spec
+                else "source rewrite after deletion needs explicit re-registration"
+            )
+            self._diagnostic(source, path, "quarantined", detail, key=key)
+            return False
+
+        is_antigravity = source.tool == "antigravity"
+        physical, compressed = self._physical_log(source, path)
+        if not physical.is_file():
+            raise FileNotFoundError(path)
+        if compressed:
+            self.check_boundary(source, physical)
+        if source.tool == "codex" and path.suffix == ".jsonl" and not cp.get("lineage_noted"):
+            self._note_codex_lineage(path)
+
+        stat = physical.stat()
+        identity = f"{stat.st_dev}:{stat.st_ino}"
+        native_sid = self.fallback_session(path)
+        parent_id = ""
+        summary_db_mtime = None
+        if is_antigravity:
+            cur = path.parent
+            native_sid = cur.name
+            while cur != root and cur.is_relative_to(root):
+                if cur.name not in (".system_generated", "logs"):
+                    native_sid = cur.name
+                    break
+                cur = cur.parent
+            _summary_paths, parent_id, summary_db_mtime = lookup_antigravity_summary(root, native_sid)
+
+        parser_changed = (
+            bool(cp) and source.tool == "cursor" and cp.get("parser_version", 1) < CURSOR_PARSER_VERSION
+        )
+        refreshing = parser_changed or bool(cp.get("parser_refresh", False))
+        container_matches = compressed and self._same_container(cp, stat, identity)
+        if container_matches and cp.get("archive_complete") and not refreshing:
+            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            return False
         if (
-            cp.get("size") == stat.st_size
+            not compressed
+            and not refreshing
+            and cp.get("size") == stat.st_size
             and cp.get("mtime") == stat.st_mtime_ns
-            and (cp.get("confidence") == "exact" or cp.get("summary_db_mtime") == summary_db_mtime)
+            and (
+                not is_antigravity
+                or cp.get("confidence") == "exact"
+                or cp.get("summary_db_mtime") == summary_db_mtime
+            )
         ):
             self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
             return False
-        hint = adapter.resolve(ad_source, SessionRef("antigravity", key, str(path), "", str(path)))
-        if hint.confidence == "exact" and source.project_id:
-            if not any(p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()):
-                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+
+        if source.project_id and not any(
+            p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()
+        ):
+            self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+            return False
+        if path.suffix == ".txt" and source.tool != "cursor":
+            raise ValueError("text transcripts are supported for Cursor only")
+
+        ad_source = self._adapter_source(source, root)
+        if is_antigravity:
+            hint = adapter.resolve(ad_source, SessionRef("antigravity", key, str(path), "", str(path)))
+        else:
+            hint = adapter.resolve(ad_source, SessionRef(source.tool, key, str(path), native_sid, str(path)))
+
+        anchor = cp.get("refresh_anchor") if refreshing else None
+        if parser_changed and cp.get("offset", 0):
+            anchor = {"offset": cp["offset"], "hash": cp["prefix_hash"]}
+        if anchor and not self._refresh_stable(source, key, cp, path, anchor):
+            return False
+
+        # Preserve strict cursor text snapshot quarantine on deletion.
+        if path.suffix == ".txt" and source.tool == "cursor" and cp:
+            with self.store.lock:
+                excluded = self.store.db.execute(
+                    "SELECT 1 FROM exclusions WHERE session_id=? LIMIT 1",
+                    (source.tool + ":" + native_sid,),
+                ).fetchone()
+            if excluded:
+                self._diagnostic(source, path, "quarantined", "text snapshot changed after deletion")
                 return False
-        session_ref = SessionRef("antigravity", key, str(path), native_sid, str(path), hint=hint)
-        legacy_cp = checkpoint_from_legacy_dict(key, "antigravity", cp) if cp else None
-        batch = adapter.read(ad_source, session_ref, legacy_cp)
+
+        session_ref = SessionRef(
+            agent_id=source.tool,
+            source_key=key,
+            path=str(path),
+            native_session_id=native_sid,
+            compressed=compressed,
+            physical_path=str(physical),
+            hint=hint,
+        )
+        legacy_cp = checkpoint_from_legacy_dict(key, source.tool, cp) if cp else None
+        if hasattr(adapter, "record_limit"):
+            adapter.record_limit = self.record_limit
+        if is_antigravity:
+            batch = adapter.read(ad_source, session_ref, legacy_cp)
+        else:
+            batch = adapter.read(ad_source, session_ref, legacy_cp, stop=self.stop, prefix_hash_fn=prefix_hash)
+
         new_cp = checkpoint_to_legacy_dict(batch.candidate_checkpoint)
-        finished = bool(batch.candidate_checkpoint.cursor.get("finished"))
-        if finished:
-            new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
-        if summary_db_mtime is not None:
-            new_cp["summary_db_mtime"] = summary_db_mtime
-        new_cp["confidence"] = hint.confidence
+        rewritten = bool(new_cp.pop("rewritten", False))
+        did_parser_change = bool(new_cp.pop("parser_changed", False))
+        finished = bool(new_cp.get("finished"))
+
+        if rewritten:
+            if source.custom_spec:
+                with self.store.transaction():
+                    self.store.save_checkpoint(key, {**cp, "quarantined": True})
+                self._diagnostic(
+                    source, path, "quarantined",
+                    "自定义 JSONL 日志须增量追加，文件改写或替换已隔离。", key=key,
+                )
+                return False
+            sid = cp.get("session", native_sid)
+            with self.store.lock:
+                excluded = self.store.db.execute(
+                    "SELECT 1 FROM exclusions WHERE session_id=? OR instr(native_key,?)=1 LIMIT 1",
+                    (source.tool + ":" + sid, f"source:{resolved_str}:v"),
+                ).fetchone()
+            if excluded:
+                with self.store.transaction():
+                    self.store.save_checkpoint(key, {**cp, "quarantined": True})
+                self._diagnostic(
+                    source, path, "quarantined",
+                    "rewritten source has deleted messages; inspect first", key=key,
+                )
+                return False
+            if source.tool == "codex" and path.suffix == ".jsonl":
+                self._note_codex_lineage(path)
+            anchor = None
+
+        if anchor and not self._refresh_stable(source, key, cp, path, anchor):
+            return False
+
+        oversized = [(d["offset"], d["context"]) for d in batch.diagnostics if d.get("code") == "oversized_record"]
+        malformed = [d["offset"] for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
+        uncertain_messages = sum(1 for d in batch.diagnostics if d.get("code") == "uncertain_context")
+        unknown_format = [d for d in batch.diagnostics if d.get("code") == "unknown_format"]
+
         with self.store.transaction():
-            if parent_id and hint.confidence == "exact":
+            if source.custom_spec:
+                self.check_boundary(source, path)
+                if not self.store.db.execute(
+                    "SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id "
+                    "WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1",
+                    (source.project_id, source.tool, source.authorized_root, source.root_identity),
+                ).fetchone():
+                    return False
+            if is_antigravity and parent_id and hint.confidence == "exact":
                 self.store.note_session("antigravity", native_sid, kind="subagent", parent_session=parent_id)
             route_cache = {}
             for ev in batch.events:
@@ -418,32 +591,73 @@ class Collector:
                     timestamp=ev.timestamp or "",
                     session_id=ev.native_session_id,
                     cwd=ev.cwd,
-                    evidence=dict(ev.source_ref),
+                    evidence=dict(ev.evidence),
                 )
                 self._save(
                     source, path, event, ev.source_order, batch.candidate_checkpoint.generation,
                     {"session": ev.native_session_id, "cwd": ev.cwd},
+                    repair_topics=refreshing or (path.suffix == ".txt" and parser_changed),
                     resolved_str=resolved_str, route_cache=route_cache,
                 )
-            if batch.diagnostics:
+            if not is_antigravity:
+                new_cp["skipped"] = self._save_skips(
+                    source, path, key, cp, oversized, uncertain_messages,
+                    rewritten or did_parser_change,
+                )
+                if source.tool == "codex" and path.suffix == ".jsonl":
+                    new_cp["lineage_noted"] = True
+                if source.tool == "claude" or source.custom_spec:
+                    previous = {} if rewritten else cp.get("malformed", {})
+                    if malformed:
+                        previous = {
+                            "count": previous.get("count", 0) + len(malformed),
+                            "offsets": [*previous.get("offsets", []), *malformed][-16:],
+                        }
+                        self._diagnostic(
+                            source, path, "warning",
+                            "已跳过无法解析的日志记录。"
+                            if source.custom_spec
+                            else "已跳过无法解析的 Claude Code 日志记录。",
+                            key=f"malformed:{key}", code="invalid_transcript",
+                            skipped_count=previous["count"], skipped_offsets=previous["offsets"],
+                        )
+                    elif rewritten:
+                        self.store.ingest.clear_diagnostic(f"malformed:{key}")
+                    new_cp["malformed"] = previous
+                if new_cp.get("parser_refresh") and anchor:
+                    new_cp["refresh_anchor"] = anchor
+            elif unknown_format or malformed:
+                diag_list = unknown_format or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
                 self._diagnostic(
                     source, path, "warning", "已跳过无法解析或未知格式的 Antigravity 日志记录。",
-                    key=f"malformed:{key}", code=batch.diagnostics[0].get("code", "unknown_format"),
-                    skipped_count=len(batch.diagnostics),
+                    key=f"malformed:{key}", code=diag_list[0].get("code", "unknown_format"),
+                    skipped_count=len(diag_list),
                 )
+            if is_antigravity:
+                if summary_db_mtime is not None:
+                    new_cp["summary_db_mtime"] = summary_db_mtime
+                new_cp["confidence"] = hint.confidence
+            if not compressed and finished:
+                new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
             self.store.save_checkpoint(key, new_cp)
-            self._diagnostic(
-                source, path,
-                "caught_up" if finished else "backfilling" if batch.has_more else "pending",
-                "" if finished else "waiting for complete records or next batch",
-                key=key,
-            )
+            if path.suffix == ".txt" and source.tool == "cursor":
+                self._diagnostic(source, path, "caught_up", "text export; no tool execution evidence in this format")
+            else:
+                self._diagnostic(
+                    source, path,
+                    "caught_up" if finished else "backfilling" if batch.has_more else "pending",
+                    "" if finished else "waiting for complete records or next batch",
+                    key=key,
+                )
         return batch.has_more
 
     def _sync(self, source, path, *, cp_cache=None):
         self.check_boundary(source, path)
+        adapter = self._capture_adapter_for(source)
+        if adapter is not None:
+            return self._sync_via_adapter(adapter, source, path, cp_cache=cp_cache)
         if source.tool == "antigravity":
-            return self._sync_antigravity(source, path, cp_cache=cp_cache)
+            return False
         physical, compressed = self._physical_log(source, path)
         if not physical.is_file():
             raise FileNotFoundError(path)

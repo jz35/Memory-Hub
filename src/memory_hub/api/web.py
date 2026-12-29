@@ -230,6 +230,14 @@ def routes(slot, config, sessions, action):
                 runtime.store.create_handoff, project_id, body['title'], body.get('summary', ''),
                 body.get('next_steps', []), body.get('files', []), body['to_tool'],
                 source_session_id=body.get('source_session_id'), from_tool=body.get('from_tool'),
+                constraints=body.get('constraints'),
+                acceptance_criteria=body.get('acceptance_criteria'),
+                verified_facts=body.get('verified_facts'),
+                hypotheses=body.get('hypotheses'),
+                decisions=body.get('decisions'),
+                failed_attempts=body.get('failed_attempts'),
+                unknowns=body.get('unknowns'),
+                chained_from_handoff_id=body.get('chained_from_handoff_id'),
             )
             return JSONResponse(result)
         if body['operation'] == 'status':
@@ -257,9 +265,16 @@ def routes(slot, config, sessions, action):
         with runtime.store.lock:
             project_id = params['project_id']
             if params.get('handoff_id'):
-                return JSONResponse(runtime.store.get_handoff(
+                data = runtime.store.get_handoff(
                     params['handoff_id'], max_chars=None, project_id=project_id,
-                ))
+                )
+                if runtime.config.structured_handoff_enabled:
+                    from ..modules.handoff.public import build_structured_handoff_use_case
+
+                    data['structured'] = build_structured_handoff_use_case(
+                        runtime.store, enabled=True
+                    ).execute(params['handoff_id'], project_id, max_chars=12000, supports_mcp=True)
+                return JSONResponse(data)
             return JSONResponse(runtime.store.list_handoffs(
                 project_id, params.get('status') or None, cursor=params.get('cursor'),
             ))

@@ -9,7 +9,7 @@ from .application.ports import (
     RecallAdapter,
     ReviewAdapter,
 )
-from .application.registry import AgentRegistry
+from .application.registry import AgentRegistry, UnifiedAgentAdapter
 from .domain.capabilities import (
     CAPABILITIES,
     AgentDescriptor,
@@ -35,6 +35,7 @@ from .domain.declarative_jsonl import (
     validate_declarative_jsonl_config,
 )
 from .infrastructure.antigravity_adapter import AntigravityCaptureAdapter, lookup_antigravity_summary
+from .infrastructure.custom_spec_adapter import CustomSpecCaptureAdapter
 from .infrastructure.declarative_jsonl_adapter import DeclarativeJsonlCaptureAdapter
 from .infrastructure.default_registry import build_default_agent_registry
 from .infrastructure.legacy_compat import (
@@ -57,6 +58,7 @@ __all__ = [
     "CapturedEvent",
     "Checkpoint",
     "CompiledJsonlConfig",
+    "CustomSpecCaptureAdapter",
     "DeclarativeJsonlCaptureAdapter",
     "DeviceInstallation",
     "ExecuteAdapter",
@@ -67,6 +69,7 @@ __all__ = [
     "RecallAdapter",
     "ReviewAdapter",
     "SessionRef",
+    "UnifiedAgentAdapter",
     "WatchSpec",
     "build_default_agent_registry",
     "check_cursor_compatibility",

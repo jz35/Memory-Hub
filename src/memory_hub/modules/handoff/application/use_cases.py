@@ -9,9 +9,19 @@ from .ports import HandoffStorePort
 class GetStructuredHandoffUseCase:
     """Retrieve a structured handoff with drift revalidation and legacy G3 rollback fallback."""
 
-    def __init__(self, port: HandoffStorePort, *, experimental_enabled: bool = False) -> None:
+    def __init__(
+        self,
+        port: HandoffStorePort,
+        *,
+        enabled: bool = True,
+        experimental_enabled: bool | None = None,
+    ) -> None:
         self.port = port
-        self.experimental_enabled = experimental_enabled
+        self.enabled = enabled if experimental_enabled is None else bool(experimental_enabled)
+
+    @property
+    def experimental_enabled(self) -> bool:
+        return self.enabled
 
     def execute(
         self,
@@ -26,20 +36,30 @@ class GetStructuredHandoffUseCase:
         if type(max_chars) is not int or not (256 <= max_chars <= 12000):
             raise ValueError("max_chars must be an integer between 256 and 12000")
         self.port.require_enabled_project(project_id)
-        if not self.experimental_enabled:
+        if not self.enabled:
             return {
                 "experimental_disabled": True,
                 "fallback": "legacy_g3",
                 "handoff": self.port.get_legacy_handoff(handoff_id, project_id, max_chars=max_chars),
             }
+        synthesized = False
         handoff = self.port.load_structured_handoff(handoff_id, project_id)
         if handoff is None:
             legacy = self.port.get_legacy_handoff(handoff_id, project_id, max_chars=max_chars)
-            return {
-                "format": "legacy_g3_fallback",
-                "reason": "no_structured_record",
-                "handoff": legacy,
-            }
+            from ..domain.synthesize import build_default_structured_handoff
+
+            handoff = build_default_structured_handoff(
+                handoff_id=legacy["id"],
+                project_id=legacy["project_id"],
+                from_tool=legacy.get("from_tool") or "unknown",
+                to_tool=legacy.get("to_tool") or "unknown",
+                title=legacy.get("title") or legacy.get("summary") or handoff_id,
+                summary=legacy.get("summary") or "",
+                next_steps=legacy.get("next_steps") or (),
+                files=legacy.get("files") or (),
+                source_session_id=legacy.get("source_session_id"),
+            )
+            synthesized = True
         state = self.port.get_workspace_state(project_id, handoff.binding.task_id)
         revalidated, drift_reasons = revalidate_binding(
             handoff,
@@ -47,7 +67,7 @@ class GetStructuredHandoffUseCase:
             current_workspace_digest=state.get("workspace_digest", handoff.binding.workspace_digest),
             current_task_version=state.get("task_version", handoff.binding.task_version),
         )
-        return pack_handoff_payload(
+        payload = pack_handoff_payload(
             revalidated,
             max_chars=max_chars,
             supports_mcp=supports_mcp,
@@ -55,6 +75,9 @@ class GetStructuredHandoffUseCase:
             failing_test_output=failing_test_output,
             drift_reasons=drift_reasons,
         )
+        if synthesized:
+            payload["synthesized_from_legacy"] = True
+        return payload
 
 
 class BatchQueryEvidenceUseCase:

@@ -1,0 +1,270 @@
+"""Shared bounded JSONL reader with oversized recovery, zstd metadata, and parser refresh."""
+
+from collections.abc import Callable
+import hashlib
+from pathlib import Path
+
+from ....ingestion.codex_archive import UNCOMPRESSED_LINE_CEILING, archived_codex, open_transcript, prefix_digest
+from ....ingestion.oversized_records import absolute_cwd, read_oversized_line
+from ..domain.contracts import (
+    AdapterSource,
+    CapturedEvent,
+    Checkpoint,
+    ReadBatch,
+    SessionRef,
+    check_cursor_compatibility,
+    stable_event_id,
+)
+
+DEFAULT_RECORD_LIMIT = 4 * 1024 * 1024
+
+
+def fallback_session(path: Path) -> str:
+    return f"{path.stem}:{hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:12]}"
+
+
+def prefix_hash(opener: Callable, count: int, stop=None) -> str:
+    digest = hashlib.sha256()
+    with opener() as fh:
+        remaining = count
+        while remaining:
+            if stop is not None and stop.is_set():
+                raise InterruptedError("collection stopped")
+            chunk = fh.read(min(65536, remaining))
+            if not chunk:
+                break
+            digest.update(chunk)
+            remaining -= len(chunk)
+    return digest.hexdigest()
+
+
+def check_boundary(source: AdapterSource, path: Path) -> None:
+    if source.authorized_root:
+        allowed = Path(source.authorized_root)
+        st = allowed.stat()
+        if (
+            f"{st.st_dev}:{st.st_ino}" != source.root_identity
+            or not path.resolve().is_relative_to(allowed)
+            or path.is_symlink()
+        ):
+            raise ValueError("source left its authorized root")
+
+
+def read_jsonl_batch(
+    *,
+    agent_id: str,
+    cursor_version: int,
+    compatible_cursor_versions: tuple[int, ...],
+    record_limit: int,
+    source: AdapterSource,
+    session: SessionRef,
+    checkpoint: Checkpoint | None,
+    max_bytes: int,
+    parse_line: Callable[[bytes], list],
+    allow_malformed_skip: bool,
+    opener_factory: Callable[[Path, bool], Callable] | None = None,
+    stop=None,
+    prefix_hash_fn=None,
+) -> ReadBatch:
+    """Read up to max_bytes of complete JSONL records without advancing past partial lines."""
+    path = Path(session.path)
+    check_boundary(source, path)
+    compressed = session.compressed
+    physical = Path(session.physical_path) if (compressed and session.physical_path) else path
+    if compressed and not session.physical_path:
+        found = archived_codex(path) if agent_id == "codex" else None
+        if found is None:
+            raise FileNotFoundError(path)
+        physical = found
+    if not physical.is_file():
+        raise FileNotFoundError(path)
+    if compressed:
+        check_boundary(source, physical)
+
+    hash_prefix = prefix_hash_fn if prefix_hash_fn is not None else prefix_hash
+    if opener_factory is not None:
+        _open = opener_factory(path, compressed)
+    else:
+        def _open():
+            return open_transcript(path) if compressed else path.open("rb")
+
+    def _call_prefix_hash(count: int) -> str:
+        if prefix_hash_fn is not None:
+            if compressed or opener_factory is not None:
+                return hash_prefix(path, count, stop, opener=_open)
+            return hash_prefix(path, count, stop)
+        return prefix_hash(_open, count, stop)
+
+    stat = physical.stat()
+    identity = f"{stat.st_dev}:{stat.st_ino}"
+
+    compatible, _ = check_cursor_compatibility(checkpoint, cursor_version, compatible_cursor_versions)
+    cp = checkpoint if (checkpoint is not None and compatible) else None
+    parser_changed = bool(cp is not None and agent_id == "cursor" and cp.cursor_version < cursor_version)
+    refreshing = parser_changed or bool(cp is not None and cp.cursor.get("parser_refresh"))
+    offset = cp.offset if cp is not None else 0
+    generation = cp.generation if cp is not None else 0
+    prev_cursor = dict(cp.cursor) if cp is not None else {}
+
+    if offset:
+        if compressed:
+            same_container = (
+                prev_cursor.get("storage") == "zstd"
+                and prev_cursor.get("container_size") == stat.st_size
+                and prev_cursor.get("container_mtime") == stat.st_mtime_ns
+                and prev_cursor.get("container_identity") == identity
+            )
+            if same_container:
+                rewritten = False
+            else:
+                digest, complete = prefix_digest(_open, offset, stop)
+                rewritten = (not complete) or digest != (cp.prefix_hash if cp else "")
+        else:
+            rewritten = (
+                stat.st_size < offset
+                or (cp is not None and cp.identity != identity)
+                or _call_prefix_hash(offset) != (cp.prefix_hash if cp else "")
+            )
+    else:
+        rewritten = False
+
+    if rewritten:
+        offset = 0
+        generation += 1
+        prev_cursor = {}
+    elif parser_changed:
+        offset = 0  # Parser-only replays keep generation and byte-offset identities intact.
+
+    context = {
+        "session": str(prev_cursor.get("session") or fallback_session(path)) if offset else fallback_session(path),
+        "cwd": str(prev_cursor.get("cwd") or "") if offset else "",
+        "session_known": bool(prev_cursor.get("session_known", True)) if offset else True,
+        "cwd_known": bool(prev_cursor.get("cwd_known", True)) if offset else True,
+    }
+
+    events: list[CapturedEvent] = []
+    diagnostics: list[dict] = []
+    end = offset
+    consumed = hashlib.sha256()
+    hit_eof = False
+
+    with _open() as fh:
+        check_boundary(source, path)
+        remaining = offset
+        while remaining:
+            if stop is not None and stop.is_set():
+                raise InterruptedError("collection stopped")
+            chunk = fh.read(min(65536, remaining))
+            if not chunk:
+                raise ValueError("source shortened during read; retry next scan")
+            consumed.update(chunk)
+            remaining -= len(chunk)
+        if offset and cp is not None and consumed.hexdigest() != cp.prefix_hash:
+            raise ValueError("consumed prefix changed during read; retry source validation")
+
+        while end - offset < max_bytes:
+            if stop is not None and stop.is_set():
+                raise InterruptedError("collection stopped")
+            start = fh.tell()
+            raw = fh.readline(record_limit + 1)
+            if not raw:
+                hit_eof = True
+                break
+            if len(raw) > record_limit:
+                limit = fh.tell() + UNCOMPRESSED_LINE_CEILING if compressed else stat.st_size
+                recovered = read_oversized_line(agent_id, fh, raw, consumed, limit)
+                if recovered is None:
+                    break
+                consumed, fields = recovered
+                end = fh.tell()
+                if fields is None:
+                    context["session_known"] = context["cwd_known"] = False
+                else:
+                    for field_name, value in fields.items():
+                        context[field_name] = value
+                        context[field_name + "_known"] = True
+                diagnostics.append({"code": "oversized_record", "offset": start, "context": dict(context)})
+                continue
+            if not raw.endswith(b"\n"):
+                break
+            consumed.update(raw)
+            end = fh.tell()
+            if not raw.strip():
+                continue
+            try:
+                parsed = parse_line(raw)
+            except (ValueError, RecursionError) as exc:
+                if allow_malformed_skip:
+                    diagnostics.append({"code": "invalid_transcript", "offset": start, "detail": str(exc)})
+                    continue
+                raise
+            for line_idx, ev in enumerate(parsed):
+                if ev.session_id and (context["session_known"] or "\0" not in ev.session_id):
+                    context["session"] = ev.session_id
+                    context["session_known"] = True
+                if ev.cwd and (context["cwd_known"] or absolute_cwd(ev.cwd)):
+                    context["cwd"] = ev.cwd
+                    context["cwd_known"] = True
+                if ev.role != "metadata":
+                    if context["session_known"] and context["cwd_known"]:
+                        eid = stable_event_id(
+                            session.source_key, generation, start, line_idx, native_id=ev.native_id
+                        )
+                        events.append(
+                            CapturedEvent(
+                                agent_id=agent_id,
+                                source_key=session.source_key,
+                                native_session_id=context["session"],
+                                event_id=eid,
+                                source_order=start,
+                                role=ev.role,
+                                kind=ev.kind or "message",
+                                content=ev.text,
+                                timestamp=ev.timestamp or None,
+                                cwd=context["cwd"],
+                                native_event_id=ev.native_id,
+                                parent_session_id=ev.parent_session_id,
+                                agent_label=ev.agent_label,
+                                evidence=dict(ev.evidence),
+                                source_ref={"path": session.path, "offset": start, "line_index": line_idx},
+                            )
+                        )
+                    else:
+                        diagnostics.append({"code": "uncertain_context", "offset": start})
+
+    read_hash = consumed.hexdigest()
+    finished = hit_eof if compressed else end == stat.st_size
+    if end > offset and _call_prefix_hash(end) != read_hash:
+        raise ValueError("source changed during read; retry next scan")
+    more = (not finished) and (end - offset >= max_bytes)
+    new_cursor = {
+        **context,
+        "finished": finished,
+        "rewritten": rewritten,
+        "parser_changed": parser_changed,
+        "parser_refresh": bool(refreshing and not finished),
+    }
+    if compressed:
+        new_cursor.update(
+            storage="zstd",
+            container_size=stat.st_size,
+            container_mtime=stat.st_mtime_ns,
+            container_identity=identity,
+            archive_complete=finished,
+        )
+    candidate = Checkpoint(
+        source_key=session.source_key,
+        adapter_id=agent_id,
+        cursor_version=cursor_version,
+        offset=end,
+        generation=generation,
+        prefix_hash=read_hash,
+        identity=identity,
+        cursor=new_cursor,
+    )
+    return ReadBatch(
+        events=tuple(events),
+        candidate_checkpoint=candidate,
+        has_more=more,
+        diagnostics=tuple(diagnostics),
+    )

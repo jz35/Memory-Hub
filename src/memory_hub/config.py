@@ -53,7 +53,17 @@ class HubConfig:
     hook_overview_tokens: int = 500
     hook_prompt_tokens: int = 800
     targeted_scheduling: bool = True
-    structured_handoff_experimental: bool = False
+    structured_handoff_enabled: bool = True
+    use_adapter_registry: bool = True
+
+    @property
+    def structured_handoff_experimental(self) -> bool:
+        """Backward-compatible alias for structured_handoff_enabled."""
+        return self.structured_handoff_enabled
+
+    @structured_handoff_experimental.setter
+    def structured_handoff_experimental(self, value: bool) -> None:
+        self.structured_handoff_enabled = bool(value)
 
     @property
     def device_id(self):
@@ -128,7 +138,16 @@ class HubConfig:
             hook_overview_tokens=_hook_tokens(settings.get("hook_overview_tokens"), "hook_overview_tokens", 500, 150, 2000),
             hook_prompt_tokens=_hook_tokens(settings.get("hook_prompt_tokens"), "hook_prompt_tokens", 800, 150, 4000),
             targeted_scheduling=settings.get("targeted_scheduling", True) is not False,
-            structured_handoff_experimental=settings.get("structured_handoff_experimental", False) is True,
+            structured_handoff_enabled=(
+                settings["structured_handoff_enabled"] is not False
+                if "structured_handoff_enabled" in settings
+                else (
+                    settings["structured_handoff_experimental"] is True
+                    if "structured_handoff_experimental" in settings
+                    else True
+                )
+            ),
+            use_adapter_registry=settings.get("use_adapter_registry", True) is not False,
         )
 
     def public(self):
@@ -149,7 +168,8 @@ class HubConfig:
             "hook_overview_tokens": self.hook_overview_tokens,
             "hook_prompt_tokens": self.hook_prompt_tokens,
             "targeted_scheduling": self.targeted_scheduling,
-            "structured_handoff_experimental": self.structured_handoff_experimental,
+            "structured_handoff_enabled": self.structured_handoff_enabled,
+            "use_adapter_registry": self.use_adapter_registry,
         }
 
     def save(self):

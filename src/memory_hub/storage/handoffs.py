@@ -35,7 +35,10 @@ class Handoffs:
         self.store = store
 
     def create(self, project_id, title, summary, next_steps, files, to_tool,
-               topic_id=None, source_session_id=None, *, from_tool=None):
+               topic_id=None, source_session_id=None, *, from_tool=None,
+               constraints=None, acceptance_criteria=None, verified_facts=None,
+               hypotheses=None, decisions=None, failed_attempts=None, unknowns=None,
+               chained_from_handoff_id=None, git_head=None, workspace_digest=None):
         title = _text(title, "title", 200, required=True)
         summary = _text(summary, "summary", 8000)
         next_steps = _entries(next_steps, "next_steps", 20, 1000)
@@ -67,6 +70,34 @@ class Handoffs:
                  json.dumps(next_steps, ensure_ascii=False), json.dumps(files, ensure_ascii=False),
                  source_session_id, "open", now, now),
             )
+            has_structured = self.store.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='structured_handoffs'"
+            ).fetchone()
+            if has_structured is not None:
+                from ..modules.handoff.public import SqliteHandoffPort, build_default_structured_handoff
+
+                structured = build_default_structured_handoff(
+                    handoff_id=handoff_id,
+                    project_id=project_id,
+                    from_tool=from_tool or "unknown",
+                    to_tool=to_tool,
+                    title=title,
+                    summary=summary,
+                    next_steps=next_steps,
+                    files=files,
+                    source_session_id=source_session_id,
+                    constraints=constraints,
+                    acceptance_criteria=acceptance_criteria,
+                    verified_facts=verified_facts,
+                    hypotheses=hypotheses,
+                    decisions=decisions,
+                    failed_attempts=failed_attempts,
+                    unknowns=unknowns,
+                    chained_from_handoff_id=chained_from_handoff_id,
+                    git_head=git_head,
+                    workspace_digest=workspace_digest,
+                )
+                SqliteHandoffPort(self.store).save_structured_handoff(structured)
             return {"id": handoff_id, "project_id": project_id, "status": "open"}
 
     def list(self, project_id, status="open", *, limit=50, cursor=None):

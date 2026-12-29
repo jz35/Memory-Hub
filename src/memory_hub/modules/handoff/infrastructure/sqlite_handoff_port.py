@@ -2,11 +2,55 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
+import subprocess
 
 from ....common import utcnow
 from ....storage.sanitize import sanitize
 from ..domain.models import StructuredHandoff
+
+
+def probe_project_workspace_state(store, project_id: str, task_id: str | None = None) -> dict:
+    """Safely probe git HEAD and dirty status digest for a project's primary root."""
+    del task_id
+    try:
+        proj = store.projects.require(project_id)
+    except Exception:
+        return {}
+    roots = proj.get("roots") or []
+    if not roots:
+        return {}
+    root = Path(roots[0])
+    if not root.is_dir():
+        return {}
+    try:
+        head_proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        if head_proc.returncode != 0:
+            return {}
+        head = head_proc.stdout.strip() or None
+        status_proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+        digest = "sha256:" + hashlib.sha256(
+            f"{head or ''}\n{status_proc.stdout}".encode("utf-8", errors="replace")
+        ).hexdigest()[:24]
+        return {"git_head": head, "workspace_digest": digest}
+    except (OSError, subprocess.SubprocessError):
+        return {}
 
 
 def _sanitize_handoff(handoff: StructuredHandoff) -> StructuredHandoff:

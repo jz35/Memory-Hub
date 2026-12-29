@@ -18,14 +18,14 @@
 
 [Local demo](#demo) · [Docs](docs/README.md) · [Contribute](CONTRIBUTING.md)
 
-## What's new in v0.8.0
+## What's new in v0.8.0 / v0.8.1
 
 | Area | Highlights |
 | --- | --- |
 | ⚡ **13–21× faster hot paths** | Targeted incremental append (`191.6 → 9.13 ms` P50, `0` directory scans) and FTS5 search (`20.75 → ~1.6 ms`) on Scale-S; Scale-M (100K messages) append P95 `20.58 ms`. |
 | 📖 **Editorial Markdown reader** | Redesigned v4 UI with semantic dark mode (`light-dark()`), sticky prompt outline, refined code blocks, KaTeX math, and role-filtered paging (`user,assistant`) that eliminates empty tool-only pages. |
 | ✦ **First-class Antigravity** | Built-in `transcript.jsonl` + `transcript_full.jsonl` truncation recovery, read-only `conversation_summaries.db` workspace/subagent correlation, global MCP (incl. 0-byte configs), Recall Skill, hooks (`PreInvocation` debounce), and handoffs. |
-| 🧩 **5-capability matrix & junctions** | Device-level source onboarding/revocation, per-agent 5-capability status UI (`capture` / `recall` / `handoff` / `execute` / `review`), and redirected top-level user config dir support (Windows junctions). |
+| 🧩 **Unified adapters & structured default** | All agents routed through `AgentRegistry` (`use_adapter_registry=true`), structured handoffs promoted to default (`structured_handoff_enabled=true` with legacy G3 rollback), plus [50-case eval](docs/reports/eval-50-cases.md), [Scale-L 1M soak](docs/reports/scale-l-soak-report.md), and [architecture postmortem](docs/reports/architecture-and-postmortem.md). |
 
 ## One handoff, four agents
 
