@@ -2,19 +2,21 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
-## [0.8.0](docs/releases/release-0.8.0.md) · 2026-12-27
+## [0.8.0](docs/releases/release-0.8.0.md) · 2026-12-29
 
 - Achieved **13–21× faster** hot paths on Scale-S (single-file append P50 `191.6 → 9.13 ms`, P95 `214.5 → 10.93 ms`, FTS5 search `20.75 → ~1.6 ms`, zero directory scans on targeted append) and Scale-M append P95 `20.58 ms` (100,000 messages, 24× under the 500 ms target). Cold import improved `4.0×` (`21.09 → 5.26 s`, retaining full `jieba` CJK search and per-file crash-safe checkpoints).
-- Added modular monolith bounded contexts (`collaboration`, `agents`, `handoff`), unified 5-capability Agent Adapter registry with declarative JSONL config example, device-level source onboarding/revocation API, and bilingual 5-capability status UI.
-- Added Antigravity deep multi-file transcript correlation, duplicate `transcript_full.jsonl` filtering, and end-to-end acceptance gate (kept marked `experimental` pending authorized live-device capture).
-- Added experimental Schema v23 structured handoffs (`structured_handoff_experimental=false` by default, keeping legacy G3 default), read-only MCP `get_structured_handoff` / `batch_read_handoff_evidence`, 5-task frozen takeover corpus, and offline experiment harness (`live_llm_called=false`).
-- Added fast shift-left CI gates enforcing module boundaries, tight file sizes, zero stub functions, FTS5 query plans, rollback drills, and Antigravity acceptance.
+- Redesigned the desktop & web frontend with a **v4 editorial Markdown reader** and true semantic dark mode (`light-dark()`), unified monochrome/editorial chrome, sticky prompt outline, refined code blocks, and KaTeX math rendering.
+- Promoted **Antigravity** to a first-class built-in integration (`experimental=False`) covering real `transcript.jsonl` + `transcript_full.jsonl` truncation recovery, read-only `conversation_summaries.db` workspace & subagent lineage correlation, global MCP (`mcp_config.json`, including 0-byte empty files), Recall Skill, lifecycle hooks (`SessionStart` / `PreInvocation` debounce / `Stop`), and handoffs.
+- Fixed "Load more messages" ("继续读取原文") stalls by adding optional `roles` filtering to `read_conversation` / `/api/ui/messages` (UI requests `user,assistant`, eliminating hidden `tool`-only empty pages and trailing ghost buttons), isolating `content_version` background refreshes from in-flight pagination, removing the 40-page reload cap, and adding explicit loading/empty states.
+- Fixed global integration checks (`checked_path`) to allow redirected top-level user config directories (such as Windows directory junctions like `~/.gemini → D:\MovedFromC\dot-gemini`) while keeping strict confinement for project-level configs and rejecting nested escapes.
+- Added modular monolith bounded contexts (`collaboration`, `agents`, `handoff`), unified 5-capability Agent Adapter registry with declarative JSONL config example, device-level source onboarding/revocation API, experimental Schema v23 structured handoffs (`structured_handoff_experimental=false` default), and shift-left CI gates.
 
 - 关键热路径实现 **13–21× 提速**：Scale-S 单文件追加 P50 `191.6 → 9.13 ms`、P95 `214.5 → 10.93 ms`、FTS5 搜索 `20.75 → ~1.6 ms`（定向追加 0 次全目录枚举）；Scale-M（10 万条消息）追加 P95 仅 `20.58 ms`。冷导入提速 `4.0×`（`21.09 → 5.26 s`，保留完整 `jieba` 中文分词与逐文件崩溃恢复事务）。
-- 完成模块化单体限界上下文（`collaboration`、`agents`、`handoff`）、统一五维能力 Agent Adapter 注册表与声明式 JSONL 示例、设备级日志来源接入/吊销接口及双语五维能力状态界面。
-- 支持 Antigravity 深层多文件会话关联与 `transcript_full.jsonl` 去重，并纳入端到端验收门禁（在获得授权真机采集前保留 `experimental` 标记）。
-- 新增实验性 Schema v23 结构化交接（默认关闭，维持 G3 为默认路径）、只读 MCP 工具 `get_structured_handoff` / `batch_read_handoff_evidence`、5 任务冻结接管语料与离线实验框架（未调用真实外部模型）。
-- 新增左移 CI 门禁，在全量测试前校验模块边界、文件体积上限、无空壳实现、FTS5 查询计划、回退开关与 Antigravity 验收。
+- 重构桌面与网页前端为 **v4 编辑风格 Markdown 阅读器**，引入语义化暗色模式（`light-dark()`）、对话目录大纲、优化的代码块与 KaTeX 公式渲染。
+- **Antigravity 正式升为一等内置接入**（`experimental=False`）：支持真实 `transcript.jsonl` 采集与 `transcript_full.jsonl` 截断恢复、`conversation_summaries.db` 只读工作区/子会话关联、全局 MCP（兼容 0 字节 `mcp_config.json`）、Recall Skill、生命周期 Hook（`SessionStart` / `PreInvocation` 防抖 / `Stop`）与跨工具交接。
+- 修复“继续读取原文”无法刷新的问题：为 `read_conversation` 与 `/api/ui/messages` 增加可选 `roles` 过滤（阅读器请求 `user,assistant`，消除纯 `tool` 空刷页与尾部幽灵按钮），修复后台 `content_version` 轮询取消在途翻页与 40 页回退上限，并补齐加载态与纯 `tool` 会话空状态文案。
+- 修复全局客户端配置路径校验：允许顶层用户配置目录通过目录联接/符号链接重定向（如 Windows `~/.gemini → D:\MovedFromC\dot-gemini`），同时保持项目级与嵌套路径的严格逃逸拦截。
+- 完成模块化单体限界上下文（`collaboration`、`agents`、`handoff`）、统一五维能力 Agent Adapter 注册表与声明式 JSONL 示例、设备级日志来源接入/吊销接口、实验性 Schema v23 结构化交接（默认关闭）及左移 CI 门禁。
 
 ## [0.7.3](https://github.com/jz35/Memory-Hub/releases/tag/v0.7.3) · 2026-12-21
 
