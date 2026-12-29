@@ -27,9 +27,11 @@ The desktop and protocol references below are primarily in Chinese. For local us
 
 采集器按来源记录读取进度，SQLite 保存消息、来源线索与全文索引。桌面界面和 MCP 共用本地服务。任务执行需要独立授权，跨设备同步按项目开启。
 
-### Architecture decisions · 架构决策记录
+### Architecture decisions & reports · 架构决策与工程报告
 
 [ADR-0001 Module boundaries / 模块边界](adr/0001-module-boundaries.md) · [ADR-0002 Unified adapter contract / 统一适配器契约](adr/0002-unified-agent-adapter-contract.md) · [ADR-0003 SQLite transaction ownership / 事务所有权](adr/0003-sqlite-transaction-ownership.md) · [Declarative JSONL example / 声明式 JSONL 示例](../examples/custom-agent-jsonl.json) · [v0.8.0 acceptance report / v0.8.0 验收报告](releases/release-0.8.0.md)
+
+[50-case recall & takeover eval / 50 条召回与接管评测](reports/eval-50-cases.md) · [Scale-L (1M) soak report / 百万级挂机压测报告](reports/scale-l-soak-report.md) · [Architecture & fault postmortem / 架构决策与真实故障复盘](reports/architecture-and-postmortem.md)
 
 ### Sync protocol · 同步协议
 

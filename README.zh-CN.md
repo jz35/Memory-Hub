@@ -17,14 +17,14 @@
 
 [本地演示](#demo) · [文档](docs/README.md) · [参与贡献](CONTRIBUTING.md)
 
-## v0.8.0 核心更新
+## v0.8.0 / v0.8.1 核心更新
 
 | 模块 | 亮点 |
 | --- | --- |
 | ⚡ **关键热路径 13–21× 提速** | Scale-S 定向增量追加 `191.6 → 9.13 ms` P50（0 次全目录扫描），FTS5 搜索 `20.75 → ~1.6 ms`；Scale-M（10 万条消息）追加 P95 仅 `20.58 ms`。 |
 | 📖 **编辑风格 Markdown 阅读器** | 全新 v4 前端与语义化暗色模式（`light-dark()`），内置对话目录、代码高亮、KaTeX 公式与按角色分页（`user,assistant`），彻底消除纯 `tool` 空刷页。 |
 | ✦ **Antigravity 正式一等接入** | 支持真实 `transcript.jsonl` + `transcript_full.jsonl` 截断恢复、`conversation_summaries.db` 只读工作区/子会话关联、全局 MCP（兼容 0 字节配置）、Recall Skill、Hook（`PreInvocation` 防抖）与交接。 |
-| 🧩 **五维能力矩阵与目录联接** | 新增设备级日志来源启停/撤销、五维能力状态界面（`capture` / `recall` / `handoff` / `execute` / `review`），以及顶层全局配置目录联接（Windows Junction）支持。 |
+| 🧩 **统一适配器与结构化交接转正** | 所有 Agent 统一收口至 `AgentRegistry`（支持 `use_adapter_registry=false` 回退），结构化交接转正为默认（`structured_handoff_enabled=true`，可回退旧 G3），附 [50 条评测报告](docs/reports/eval-50-cases.md)、[百万级挂机报告](docs/reports/scale-l-soak-report.md)与[架构决策与故障复盘](docs/reports/architecture-and-postmortem.md)。 |
 
 ## 一次交接，四个 Agent
 

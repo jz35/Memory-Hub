@@ -2,6 +2,16 @@
 
 User-facing changes by release. See [all releases](https://github.com/jz35/Memory-Hub/releases) for downloads and checksums where provided.
 
+## Unreleased (v0.8.1)
+
+- Promoted structured handoffs (`structured_v1`, Schema v23) to **default** (`structured_handoff_enabled = true`, with backward-compatible `structured_handoff_experimental` alias). `create_handoff` now auto-materializes structured records transactionally, `get_handoff` and `GET /api/ui/handoffs` include structured payloads by default, and pre-v0.8.1 rows synthesize on read without mutating the database. Disable via `structured_handoff_enabled = false` to restore legacy `G3`.
+- Unified all built-in and custom JSONL agents (`codex`, `claude`, `cursor`, `antigravity`, `custom_spec`) through `AgentRegistry` (`UnifiedAgentAdapter` bundling `capture` / `recall` / `handoff` / `execute` / `review`) and a single `Collector._sync_via_adapter` path, removing the duplicate `_sync_antigravity` branch. Added rollback flag `use_adapter_registry = false`.
+- Added deterministic 50-case offline recall & takeover evaluation harness (`scripts/v081_eval_50_cases.py`, `tests/acceptance/test_v081_eval_suite.py`), Scale-L 1M-message & 5-minute idle soak benchmark (`scripts/v081_scale_l_soak.py`), and published [50-case eval](docs/reports/eval-50-cases.md), [Scale-L 1M soak](docs/reports/scale-l-soak-report.md), and [architecture & fault postmortem](docs/reports/architecture-and-postmortem.md) reports.
+
+- 将结构化交接（`structured_v1`，Schema v23）**转正为默认**（`structured_handoff_enabled = true`，保留兼容别名 `structured_handoff_experimental`）。`create_handoff` 在同事务内自动物化结构化记录，`get_handoff` / `GET /api/ui/handoffs` 默认返回结构化载荷，旧版无结构化行的记录读取时按需只读合成；设置 `structured_handoff_enabled = false` 可随时回退到旧版 `G3`。
+- 将全部内置与自定义 JSONL Agent（`codex`、`claude`、`cursor`、`antigravity`、`custom_spec`）统一收口至 `AgentRegistry`（`UnifiedAgentAdapter` 聚合五维能力）与单一 `Collector._sync_via_adapter` 路径，移除重复的 `_sync_antigravity` 分支，并提供 `use_adapter_registry = false` 回退开关。
+- 新增 50 条离线召回与接管评测套件（`scripts/v081_eval_50_cases.py`、`tests/acceptance/test_v081_eval_suite.py`）与 Scale-L 百万级 5 分钟挂机压测脚本（`scripts/v081_scale_l_soak.py`），发布 [50 条评测报告](docs/reports/eval-50-cases.md)、[百万级挂机压测报告](docs/reports/scale-l-soak-report.md)与[架构决策与真实故障复盘](docs/reports/architecture-and-postmortem.md)。
+
 ## [0.8.0](docs/releases/release-0.8.0.md) · 2026-12-29
 
 - Achieved **13–21× faster** hot paths on Scale-S (single-file append P50 `191.6 → 9.13 ms`, P95 `214.5 → 10.93 ms`, FTS5 search `20.75 → ~1.6 ms`, zero directory scans on targeted append) and Scale-M append P95 `20.58 ms` (100,000 messages, 24× under the 500 ms target). Cold import improved `4.0×` (`21.09 → 5.26 s`, retaining full `jieba` CJK search and per-file crash-safe checkpoints).
