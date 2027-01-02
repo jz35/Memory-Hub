@@ -136,11 +136,9 @@ Memory Hub's 32,626 lines are predominantly **distinct, tested (84.52% line cove
 
 Compressing, minifying, moving logic into scripts/generated files, deleting tests, or weakening permission/migration/error handling are explicitly forbidden.
 
-### Options for Gate Review (Decision Required Before P7 Budget Lock)
+### Approved Decision (Option A — 2027-01-02)
 
-1. **Option A (Recommended)**: Keep all current product capabilities intact. Lock a **realistic, evidence-based net reduction target** of **~4,500–6,000 LOC** (landing around **26,600–28,100 LOC**), and spend v0.8.2 budget on the highest user-value goals: P2 correctness fixes, P3 zero legacy production paths, P4–P6 Scale-L performance targets (`<0.5%` idle CPU, `<500ms` high-freq search, `<600s` cold import), breaking the 2 real file cycles, and targeted deduplication.
-2. **Option B**: Explicitly **descope entire optional subsystems** (e.g., spin out collaboration execution, sync server, or desktop shell) — requires explicit product/scope authorization because it removes existing shipped features.
-3. **Option C**: Authorize a **multi-month ground-up rewrite** targeting 16.3K LOC — high regression risk to Schema v1–v23, security boundaries, and 786 passing tests; not recommended for v0.8.2.
+Option A is **approved**: keep all existing product capabilities intact, lock the realistic evidence-based v0.8.2 net LOC reduction target at **~4,500–6,000 lines** (landing around **26,600–28,100 LOC**), require **zero legacy production paths**, break the **2 real file import cycles**, keep duplication **< 3%**, and focus v0.8.2 engineering budget on P1–P6 correctness, unified adapters, and Scale-L performance targets.
 
 ---
 
@@ -193,7 +191,7 @@ Seed: `20261216` · Windows 11 / NTFS · `watcher_wait_included=false` (scan-to-
 
 ---
 
-## 7. Next Decision · 下一步决策
+## 7. Next Step · 下一步
 
-1. **Review the 50% LOC halving shortfall** (`11,463–14,163` LOC) and pick Option A, B, or C before P7 budget lock.
+1. Option A budget is approved and recorded above (`~4,500–6,000` net LOC reduction, all product capabilities preserved).
 2. **Proceed to P1 (calibrated Scale-L benchmark harness)** on a dedicated branch `feat/v082-p1-benchmark-calibration`, keeping P0 baseline measurements untouched as the exact comparison anchor.

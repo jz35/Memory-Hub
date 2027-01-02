@@ -814,6 +814,8 @@ def run_python_line_coverage(
     pytest_args: list[str] | None = None,
 ) -> dict:
     """Measure Python line coverage across src/memory_hub via stdlib sys.monitoring."""
+    if not hasattr(sys, "monitoring"):
+        raise RuntimeError("sys.monitoring line coverage requires Python 3.12+")
     import pytest
 
     src_prefix = (repo_root / "src" / "memory_hub").resolve()
