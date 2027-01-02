@@ -75,9 +75,13 @@ class Collector:
         self.scan_requested = asyncio.Event()
         self._targeted_ready = asyncio.Event()
         self._root_resolve_cache: dict[str, Path] = {}
+        self._watcher_backoff_base = 0.5
+        self._watcher_backoff_max = 30.0
 
     def _capture_adapter_for(self, source):
-        if not self.use_adapter_registry or self.registry is None:
+        if self.registry is None:
+            return None
+        if not self.use_adapter_registry and source.tool != "antigravity":
             return None
         return self.registry.resolve_capture_for_source(source.tool, source.custom_spec)
 
@@ -220,6 +224,8 @@ class Collector:
                     for src, root in self._match_sources_for_path(path, sources, root_cache)
                     if f"{src.tool}:{root}" == item.source_key
                 ]
+                if not matches:
+                    self.scheduler.drop_source(item.source_key)
                 for source, root in matches:
                     root_key = (
                         self.key(source, root)
@@ -357,6 +363,11 @@ class Collector:
                 yield path
             return
         if source.tool == "antigravity":
+            self._diagnostic(
+                source, root, "error",
+                "Antigravity 采集需要统一适配器注册表。",
+                code="adapter_unavailable",
+            )
             return
         for path in root.rglob("*"):
             if self.stop.is_set():
@@ -392,6 +403,32 @@ class Collector:
             if (f'{allowed.stat().st_dev}:{allowed.stat().st_ino}' != source.root_identity
                     or not path.resolve().is_relative_to(allowed) or path.is_symlink()):
                 raise ValueError('discovered source left its authorized root')
+
+    def _drop_source_backlog(self, source) -> None:
+        self.scheduler.drop_source(f"{source.tool}:{self._resolve_root(source.path)}")
+        if source.authorized_root:
+            auth_key = f"{source.tool}:{self._resolve_root(source.authorized_root)}"
+            self.scheduler.drop_source(auth_key)
+
+    def _commit_authorized(self, source, path) -> tuple[bool, str]:
+        if source.project_id:
+            row = self.store.db.execute(
+                "SELECT enabled FROM projects WHERE id=?", (source.project_id,)
+            ).fetchone()
+            if row is None or row[0] != 1:
+                return False, "paused"
+        if source.authorized_root:
+            try:
+                self.check_boundary(source, path)
+            except (ValueError, OSError):
+                return False, "revoked"
+            if not self.store.db.execute(
+                "SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id "
+                "WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1",
+                (source.project_id, source.tool, source.authorized_root, source.root_identity),
+            ).fetchone():
+                return False, "revoked"
+        return True, ""
 
     @staticmethod
     def key(source, path):
@@ -572,14 +609,12 @@ class Collector:
         unknown_format = [d for d in batch.diagnostics if d.get("code") == "unknown_format"]
 
         with self.store.transaction():
-            if source.custom_spec:
-                self.check_boundary(source, path)
-                if not self.store.db.execute(
-                    "SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id "
-                    "WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1",
-                    (source.project_id, source.tool, source.authorized_root, source.root_identity),
-                ).fetchone():
-                    return False
+            ok, reason = self._commit_authorized(source, path)
+            if not ok:
+                if reason == "paused":
+                    self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                self._drop_source_backlog(source)
+                return False
             if is_antigravity and parent_id and hint.confidence == "exact":
                 self.store.note_session("antigravity", native_sid, kind="subagent", parent_session=parent_id)
             route_cache = {}
@@ -626,11 +661,21 @@ class Collector:
                     new_cp["malformed"] = previous
                 if new_cp.get("parser_refresh") and anchor:
                     new_cp["refresh_anchor"] = anchor
-            elif unknown_format or malformed:
-                diag_list = unknown_format or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
+            elif unknown_format or malformed or oversized:
+                diag_list = (
+                    unknown_format
+                    or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
+                    or [d for d in batch.diagnostics if d.get("code") == "oversized_record"]
+                )
+                diag_code = diag_list[0].get("code", "unknown_format")
+                diag_message = (
+                    "已跳过超长 Antigravity 日志记录。"
+                    if diag_code == "oversized_record"
+                    else "已跳过无法解析或未知格式的 Antigravity 日志记录。"
+                )
                 self._diagnostic(
-                    source, path, "warning", "已跳过无法解析或未知格式的 Antigravity 日志记录。",
-                    key=f"malformed:{key}", code=diag_list[0].get("code", "unknown_format"),
+                    source, path, "warning", diag_message,
+                    key=f"malformed:{key}", code=diag_code,
                     skipped_count=len(diag_list),
                 )
             if is_antigravity:
@@ -657,6 +702,11 @@ class Collector:
         if adapter is not None:
             return self._sync_via_adapter(adapter, source, path, cp_cache=cp_cache)
         if source.tool == "antigravity":
+            self._diagnostic(
+                source, path, "error",
+                "Antigravity 采集需要统一适配器注册表。",
+                code="adapter_unavailable",
+            )
             return False
         physical, compressed = self._physical_log(source, path)
         if not physical.is_file():
@@ -849,14 +899,12 @@ class Collector:
             return
         more = (not finished) and end - offset >= 512 * 1024
         with self.store.transaction():
-            if source.custom_spec:
-                self.check_boundary(source, path)
-                if not self.store.db.execute(
-                    'SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id '
-                    'WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1',
-                    (source.project_id, source.tool, source.authorized_root, source.root_identity),
-                ).fetchone():
-                    return
+            ok, reason = self._commit_authorized(source, path)
+            if not ok:
+                if reason == "paused":
+                    self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                self._drop_source_backlog(source)
+                return False
             route_cache = {}
             for event, start, ctx in events:
                 self._save(
@@ -1102,6 +1150,9 @@ class Collector:
         changed = self.scan_requested
         on_macos = sys.platform == "darwin"
         rescan_seconds = MACOS_RESCAN_SECONDS if on_macos else 60
+        watcher_backoff = self._watcher_backoff_base
+        watcher_retry_at = 0.0
+        watcher_had_error = False
 
         def current_roots():
             paths = [s.path for s in self.sources if s.enabled]
@@ -1114,6 +1165,7 @@ class Collector:
                                  for p in paths if Path(p).exists()}))
 
         async def watch(paths):
+            nonlocal watcher_backoff, watcher_retry_at, watcher_had_error
             try:
                 async for changes in awatch(
                     *paths,
@@ -1124,6 +1176,10 @@ class Collector:
                     force_polling=True if on_macos else None,
                     watch_filter=lambda change, path: path.endswith((".jsonl", ".txt", ".jsonl.zst")),
                 ):
+                    if watcher_had_error:
+                        watcher_had_error = False
+                        watcher_backoff = self._watcher_backoff_base
+                        await asyncio.to_thread(self.store.ingest.clear_diagnostic, "watcher")
                     if self.targeted_scheduling:
                         await asyncio.to_thread(self.enqueue_changed_paths, [p for _, p in changes])
                     else:
@@ -1133,11 +1189,16 @@ class Collector:
                 if self.targeted_scheduling:
                     for root_path in paths:
                         self.scheduler.mark_root_rescan(root_path)
+                    self._targeted_ready.set()
                 changed.set()
+                watcher_had_error = True
+                watcher_retry_at = asyncio.get_running_loop().time() + watcher_backoff
+                watcher_backoff = min(watcher_backoff * 2.0, self._watcher_backoff_max)
 
         last_scan = asyncio.get_running_loop().time()
         try:
             while not self.stop.is_set():
+                now = asyncio.get_running_loop().time()
                 selected = await asyncio.to_thread(current_roots)
                 if selected != roots:
                     if watcher:
@@ -1145,8 +1206,17 @@ class Collector:
                         with suppress(asyncio.CancelledError):
                             await watcher
                     roots = selected
+                    watcher_backoff = self._watcher_backoff_base
+                    watcher_retry_at = 0.0
+                    watcher_had_error = False
                     watcher = asyncio.create_task(watch(roots)) if roots else None
                     changed.set()
+                elif roots and (watcher is None or watcher.done()) and not self.stop.is_set():
+                    if now >= watcher_retry_at:
+                        watcher = asyncio.create_task(watch(roots))
+                        changed.set()
+                        if self.targeted_scheduling:
+                            self._targeted_ready.set()
                 if self.targeted_scheduling and self._targeted_ready.is_set():
                     self._targeted_ready.clear()
                     async with self._scan_lock:
@@ -1159,8 +1229,12 @@ class Collector:
                     changed.clear()
                     await self._scan()
                     last_scan = asyncio.get_running_loop().time()
+                now = asyncio.get_running_loop().time()
+                wait_s = 1.0
+                if roots and (watcher is None or watcher.done()) and watcher_retry_at > now:
+                    wait_s = min(wait_s, max(0.02, watcher_retry_at - now))
                 try:
-                    await asyncio.wait_for(self.stop.wait(), timeout=1)
+                    await asyncio.wait_for(self.stop.wait(), timeout=wait_s)
                 except TimeoutError:
                     pass
         finally:
