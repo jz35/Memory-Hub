@@ -485,6 +485,15 @@ def verify_corpus_integrity(
 
     expected_sessions: set[str] = set()
     expected_total = 0
+    resolved_cache: dict[str, str] = {}
+
+    def _resolve_cached(raw_path: str) -> str:
+        cached = resolved_cache.get(raw_path)
+        if cached is not None:
+            return cached
+        resolved = str(Path(raw_path).resolve())
+        resolved_cache[raw_path] = resolved
+        return resolved
 
     with closing(sqlite3.connect(Path(db_path))) as conn:
         conn.row_factory = sqlite3.Row
@@ -525,7 +534,7 @@ def verify_corpus_integrity(
                 if row["text"] != exp_text:
                     content_mismatch_count += 1
                     _record_sample("content_mismatch", {"session_id": full_sid, "native_key": nid})
-                if str(Path(row["source"]).resolve()) != exp_src:
+                if _resolve_cached(row["source"]) != exp_src:
                     source_mismatch_count += 1
                     _record_sample(
                         "source_mismatch",
