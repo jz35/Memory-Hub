@@ -878,7 +878,7 @@ def run_benchmark(
                 key: store.create_project(key, [path]) for key, path in manifest["projects"].items()
             }
             sources = corpus_mod.build_sources(manifest, project_ids, store=store)
-            col = _CalibratedCollector(store, sources, targeted_scheduling=True, use_adapter_registry=True)
+            col = _CalibratedCollector(store, sources)
 
             # 1. Cold import
             _reset_lock_samples(store)

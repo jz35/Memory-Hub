@@ -113,13 +113,14 @@ def overview(store, params):
     }
 
 
-def conversations(store, params, *, page_size=30, prioritize_pins=True):
+def conversations(store, params, *, page_size=30, prioritize_pins=True, allowed_tools=None):
     pid = params["project_id"]
     tool, query = params.get("tool", ""), params.get("query", "")
     offset = int(params.get("offset", "0"))
     if offset < 0 or offset > 1000000 or len(query) > 2000:
         raise ValueError("invalid page or query")
-    if tool and tool not in CAPTURE_TOOLS and not store.db.execute(
+    valid_tools = set(allowed_tools) | set(CAPTURE_TOOLS) if allowed_tools is not None else set(CAPTURE_TOOLS)
+    if tool and tool not in valid_tools and not store.db.execute(
         'SELECT 1 FROM custom_agents WHERE id=? AND project_id=?', (tool, pid),
     ).fetchone():
         raise ValueError("unsupported tool")

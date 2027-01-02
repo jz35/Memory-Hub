@@ -19,7 +19,10 @@ def build_default_agent_registry(
     runners=None,
 ) -> AgentRegistry:
     """Create an AgentRegistry registering Codex, Claude Code, Cursor, and Antigravity."""
-    registry = AgentRegistry(custom_capture_factory=CustomSpecCaptureAdapter)
+    registry = AgentRegistry(
+        custom_capture_factory=CustomSpecCaptureAdapter,
+        execute_adapter_factory=RunnerExecuteAdapter,
+    )
     recall = StoreRecallAdapter(store) if store is not None else None
     captures = (
         CodexCaptureAdapter(),

@@ -41,8 +41,9 @@ class WorkerRunner(Protocol):
 
 
 class RunnerRegistry:
-    def __init__(self, *runners):
+    def __init__(self, *runners, on_register: Callable[[WorkerRunner], None] | None = None):
         self._runners = {}
+        self._on_register = on_register
         for runner in runners:
             self.register(runner)
 
@@ -50,6 +51,8 @@ class RunnerRegistry:
         name = identifier(runner.capabilities().runner_id)
         require(name not in self._runners, "duplicate runner")
         self._runners[name] = runner
+        if self._on_register is not None:
+            self._on_register(runner)
 
     def resolve(self, name) -> WorkerRunner:
         require(name in self._runners, "runner unavailable")

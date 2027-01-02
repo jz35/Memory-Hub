@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from threading import Lock
 
-from ...collaboration.public import ReviewTaskCommand, build_review_task_use_case
+from ....collaboration_models import ReviewDecision
 
 
 class StoreRecallAdapter:
@@ -44,18 +44,28 @@ class RunnerExecuteAdapter:
         self._lock = Lock()
         self._active: dict[str, object] = {}
 
-    def probe(self, policy) -> dict:
+    def probe(self, policy):
         caps = self._runner.probe(policy)
-        return asdict(caps) if hasattr(caps, "__dataclass_fields__") else dict(caps)
+        if isinstance(policy, dict) and hasattr(caps, "__dataclass_fields__"):
+            return asdict(caps)
+        return caps
 
-    def start(self, task, policy) -> dict:
+    def start(self, task, policy=None):
+        return self._run_call(task, lambda: self._runner.start(task))
+
+    def resume(self, task, session: str, policy=None):
+        return self._run_call(task, lambda: self._runner.resume(task, session))
+
+    def _run_call(self, task, fn):
         run_id = getattr(task, "attempt_id", None) or (task.get("attempt_id") if isinstance(task, dict) else "")
         if run_id:
             with self._lock:
                 self._active[run_id] = task
         try:
-            result = self._runner.start(task)
-            return asdict(result) if hasattr(result, "__dataclass_fields__") else dict(result)
+            result = fn()
+            if isinstance(task, dict) and hasattr(result, "__dataclass_fields__"):
+                return asdict(result)
+            return result
         finally:
             if run_id:
                 with self._lock:
@@ -64,35 +74,32 @@ class RunnerExecuteAdapter:
     def cancel(self, run_id: str) -> None:
         with self._lock:
             run = self._active.get(run_id)
-        if run is not None:
+        if run is not None and hasattr(self._runner, "interrupt"):
             self._runner.interrupt(run)
 
 
 class CollaborationReviewAdapter:
-    """ReviewAdapter reusing the P1 ReviewTaskUseCase authorization and idempotency rules."""
+    """ReviewAdapter delegating directly to Collaboration.record_review_result (single ReviewTaskUseCase)."""
 
     def __init__(self, store, agent_id: str) -> None:
         self._store = store
         self.agent_id = agent_id
 
     def review(self, request: dict) -> dict:
-        use_case = build_review_task_use_case(self._store.collaboration)
-        cmd = ReviewTaskCommand(
-            project_id=request["project_id"],
-            task_id=request["task_id"],
-            attempt_id=request["attempt_id"],
-            review_id=request["review_id"],
-            expected_version=request["expected_version"],
-            decision=request["decision"],
-            reviewer=request.get("reviewer") or self.agent_id,
-            caller_kind=request.get("caller_kind", "agent"),
-            allowed_tools=tuple(request.get("allowed_tools", ())),
+        decision = request.get("decision")
+        if not isinstance(decision, ReviewDecision):
+            decision = ReviewDecision(**decision)
+        result = self._store.collaboration.record_review_result(
+            request["project_id"],
+            request["task_id"],
+            decision,
+            request["expected_version"],
+            authorize=request.get("authorize"),
+            validate_evidence_refs=request.get("validate_evidence_refs"),
         )
-        result = use_case.execute(cmd)
         return {
-            "review_id": result.review_id,
-            "task_id": result.task_id,
-            "status": result.status,
-            "state_version": result.state_version,
+            "task": result.task,
+            "state_version": result.task["state_version"],
+            "review_state": result.task["review_state"],
             "replayed": result.replayed,
         }

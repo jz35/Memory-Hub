@@ -41,7 +41,7 @@ class UnifiedAgentAdapter:
 class AgentRegistry:
     """Central registry for built-in, declarative, and custom agent adapters."""
 
-    def __init__(self, *, custom_capture_factory=None) -> None:
+    def __init__(self, *, custom_capture_factory=None, execute_adapter_factory=None) -> None:
         self._descriptors: dict[str, AgentDescriptor] = {}
         self._capture: dict[str, CaptureAdapter] = {}
         self._recall: dict[str, RecallAdapter] = {}
@@ -49,6 +49,7 @@ class AgentRegistry:
         self._execute: dict[str, ExecuteAdapter] = {}
         self._review: dict[str, ReviewAdapter] = {}
         self._custom_capture_factory = custom_capture_factory
+        self._execute_adapter_factory = execute_adapter_factory
 
     def register_descriptor(self, descriptor: AgentDescriptor, *, replace: bool = False) -> None:
         if not replace and descriptor.agent_id in self._descriptors:
@@ -119,6 +120,66 @@ class AgentRegistry:
 
     def has_capture(self, agent_id: str) -> bool:
         return agent_id in self._capture
+
+    def has_execute(self, agent_id: str) -> bool:
+        return agent_id in self._execute
+
+    def get_execute(self, agent_id: str) -> ExecuteAdapter:
+        if agent_id not in self._execute:
+            raise KeyError(f"no execute adapter registered for agent_id: {agent_id}")
+        return self._execute[agent_id]
+
+    def get_recall(self, agent_id: str) -> RecallAdapter:
+        if agent_id not in self._recall:
+            raise KeyError(f"no recall adapter registered for agent_id: {agent_id}")
+        return self._recall[agent_id]
+
+    def get_handoff(self, agent_id: str) -> HandoffAdapter:
+        if agent_id not in self._handoff:
+            raise KeyError(f"no handoff adapter registered for agent_id: {agent_id}")
+        return self._handoff[agent_id]
+
+    def get_review(self, agent_id: str) -> ReviewAdapter:
+        if agent_id not in self._review:
+            raise KeyError(f"no review adapter registered for agent_id: {agent_id}")
+        return self._review[agent_id]
+
+    def list_execute_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._execute))
+
+    def list_capture_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._capture))
+
+    def list_handoff_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._handoff))
+
+    def register_runner(self, runner, *, replace: bool = True) -> None:
+        """Register a WorkerRunner as an ExecuteAdapter without breaking descriptor state."""
+        if self._execute_adapter_factory is None:
+            raise RuntimeError("execute_adapter_factory is not configured")
+        caps = runner.capabilities()
+        agent_id = caps.runner_id
+        if agent_id not in self._descriptors:
+            self.register_descriptor(
+                AgentDescriptor(
+                    agent_id=agent_id,
+                    display_name=agent_id,
+                    supported_capabilities=frozenset({"execute"}),
+                )
+            )
+        elif "execute" not in self._descriptors[agent_id].supported_capabilities:
+            prev = self._descriptors[agent_id]
+            self.register_descriptor(
+                AgentDescriptor(
+                    agent_id=prev.agent_id,
+                    display_name=prev.display_name,
+                    experimental=prev.experimental,
+                    supported_capabilities=prev.supported_capabilities | {"execute"},
+                    description=prev.description,
+                ),
+                replace=True,
+            )
+        self.register_execute(agent_id, self._execute_adapter_factory(agent_id, runner), replace=replace)
 
     def get_adapter(self, agent_id: str) -> UnifiedAgentAdapter:
         """Return the unified adapter bundle aggregating every registered capability."""

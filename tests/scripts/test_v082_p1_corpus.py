@@ -29,7 +29,7 @@ def _ingest_manifest(tmp_path: Path, mod, **gen_kwargs):
             key: store.create_project(key, [path]) for key, path in manifest["projects"].items()
         }
         sources = mod.build_sources(manifest, project_ids, store=store)
-        collector = Collector(store, sources, targeted_scheduling=True, use_adapter_registry=True)
+        collector = Collector(store, sources)
         while collector.scan_once():
             pass
     return db_path, manifest, project_ids

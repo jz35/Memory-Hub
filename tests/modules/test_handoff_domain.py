@@ -208,16 +208,11 @@ def test_structured_handoff_use_case_rollback_and_batch_validation():
             return {"items": [{"ref": r} for r in evidence_refs], "missing_refs": [], "truncated": False}
 
     port = _FakePort()
-    disabled = GetStructuredHandoffUseCase(port, experimental_enabled=False).execute("h-1", "proj-1")
-    assert disabled["experimental_disabled"] is True
-    assert disabled["fallback"] == "legacy_g3"
-    assert disabled["handoff"]["summary"] == "legacy summary"
-
-    enabled = GetStructuredHandoffUseCase(port, experimental_enabled=True).execute("h-1", "proj-1")
+    enabled = GetStructuredHandoffUseCase(port).execute("h-1", "proj-1")
     assert enabled["format"] == "structured_v1"
     assert enabled["drift_reasons"] == []
 
-    missing = GetStructuredHandoffUseCase(_FakePort(record=None), experimental_enabled=True).execute("h-1", "proj-1")
+    missing = GetStructuredHandoffUseCase(_FakePort(record=None)).execute("h-1", "proj-1")
     assert missing["format"] == "structured_v1"
     assert missing["synthesized_from_legacy"] is True
 

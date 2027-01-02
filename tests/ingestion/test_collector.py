@@ -359,7 +359,7 @@ def test_same_named_cursor_exports_do_not_overwrite_each_other(setup):
 
 
 def test_jsonl_rewrite_during_parse_is_retried(setup, monkeypatch):
-    import memory_hub.ingestion.collector as module
+    import memory_hub.modules.agents.infrastructure.builtin_capture as module
 
     store, project, path = setup
     path.write_bytes(line("旧内容", "m1"))

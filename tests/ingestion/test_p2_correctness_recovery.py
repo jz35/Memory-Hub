@@ -58,11 +58,11 @@ def _setup_antigravity_source(tmp_path):
     return repo, logs
 
 
-def test_antigravity_captures_when_registry_flag_disabled_without_duplicates(tmp_path):
+def test_antigravity_captures_through_unified_adapter_without_duplicates(tmp_path):
     repo, logs = _setup_antigravity_source(tmp_path)
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("AGProj", [str(repo)])
-        col = Collector(store, [Source("antigravity", str(logs), pid)], use_adapter_registry=False)
+        col = Collector(store, [Source("antigravity", str(logs), pid)])
         col.scan_once()
         rows = store.db.execute(
             "SELECT role, text, native_key FROM messages WHERE project_id=? ORDER BY seq ASC",
@@ -78,7 +78,7 @@ def test_antigravity_emits_diagnostic_when_registry_is_none(tmp_path):
     repo, logs = _setup_antigravity_source(tmp_path)
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("AGProj", [str(repo)])
-        col = Collector(store, [Source("antigravity", str(logs), pid)], use_adapter_registry=False)
+        col = Collector(store, [Source("antigravity", str(logs), pid)])
         col.registry = None
         col.scan_once()
         diags = [
@@ -135,7 +135,7 @@ async def test_watcher_exception_rebuilds_with_backoff_and_catches_up_when_roots
 
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("WatchProj", [str(repo)])
-        col = Collector(store, [Source("codex", str(logs), pid)], targeted_scheduling=True)
+        col = Collector(store, [Source("codex", str(logs), pid)])
         col._watcher_backoff_base = 0.05
         col._watcher_backoff_max = 0.2
 
@@ -202,7 +202,7 @@ async def test_watcher_backoff_is_rate_limited_on_repeated_failures(tmp_path, mo
 
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("BackoffProj", [str(repo)])
-        col = Collector(store, [Source("codex", str(logs), pid)], targeted_scheduling=True)
+        col = Collector(store, [Source("codex", str(logs), pid)])
         col._watcher_backoff_base = 0.08
         col._watcher_backoff_max = 0.4
         monkeypatch.setattr(collector_mod, "awatch", _flaky_awatch)
@@ -234,7 +234,7 @@ def test_pause_mid_batch_aborts_commit_without_advancing_checkpoint(tmp_path):
 
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("PauseProj", [str(repo)])
-        col = Collector(store, [Source("codex", str(logs), pid)], targeted_scheduling=True)
+        col = Collector(store, [Source("codex", str(logs), pid)])
         adapter = col.registry.get_capture("codex")
         orig_read = adapter.read
 
@@ -280,7 +280,7 @@ def test_revocation_mid_backlog_purges_scheduler_and_blocks_commit(tmp_path):
         pid = store.create_project("RevokeProj", [str(repo)])
         discovery = DiscoveryManager(store)
         reg = discovery.register(pid, "codex", str(logs), include_history=True)
-        col = Collector(store, [], discovery=discovery, targeted_scheduling=True)
+        col = Collector(store, [], discovery=discovery)
 
         # Enqueue all 3 discovered paths under the shared root source_key into TargetedScheduler backlog.
         discovered = discovery.sources()

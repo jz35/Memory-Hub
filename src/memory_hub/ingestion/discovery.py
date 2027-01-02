@@ -9,49 +9,42 @@ import time
 from uuid import uuid4
 
 from ..models import CAPTURE_TOOLS, Source, is_custom_agent
-from .adapters import claude_context
+from .adapters import claude_context, read_claude_cwd  # noqa: F401
 from .task_sessions import resolve_task_session
 from .codex_archive import archived_codex, discovery_candidate, open_transcript, readable_log
 from .custom_sources import check_custom_overlap, iter_custom_logs
 
 
-def read_claude_cwd(path):
-    """Return the first verified working directory or the discovery state of an unreadable prefix."""
-    # Queue and file history records can precede the first message with a working directory.
-    remaining = 256 * 1024
-    invalid = False
-    with path.open('rb') as stream:
-        for _ in range(64):
-            raw = stream.readline(remaining + 1)
-            if len(raw) > remaining:
-                break
-            if not raw.endswith(b'\n'):
-                return '', 'invalid' if invalid else 'pending'
-            remaining -= len(raw)
-            if not raw.strip():
-                continue
-            try:
-                record = json.loads(raw)
-            except (ValueError, RecursionError):
-                invalid = True
-                continue
-            if not isinstance(record, dict):
-                invalid = True
-                continue
-            _, cwd = claude_context(record)
-            if cwd:
-                return cwd, 'matched'
-    return '', 'invalid' if invalid else 'metadata_limit'
-
-
 class DiscoveryManager:
     batch_size = 200
 
-    def __init__(self, store):
+    def __init__(self, store, *, registry=None):
         self.store = store
+        self.registry = registry
         self.stopping = False
         self._codex_headers = {}
         self.source_preview_key = secrets.token_bytes(32)
+
+    def _files_for(self, root, tool=None):
+        if (
+            tool is not None
+            and tool not in CAPTURE_TOOLS
+            and not is_custom_agent(tool)
+            and self.registry is not None
+            and self.registry.has_capture(tool)
+        ):
+            from ..modules.agents.public import AdapterSource
+
+            adapter = self.registry.get_capture(tool)
+            for ref in adapter.enumerate(AdapterSource(agent_id=tool, path=str(root))):
+                path = Path(ref.path)
+                try:
+                    if not path.is_symlink() and path.is_file() and path.resolve().is_relative_to(root):
+                        yield path
+                except OSError:
+                    continue
+            return
+        yield from self.files(root, tool)
 
     @staticmethod
     def files(root, tool=None):
@@ -112,7 +105,8 @@ class DiscoveryManager:
                  file_snapshot=None, expected_identity=None):
         self.store._project(project_id)
         custom = is_custom_agent(tool)
-        if tool not in CAPTURE_TOOLS and not custom:
+        registered_capture = bool(self.registry is not None and self.registry.has_capture(tool))
+        if tool not in CAPTURE_TOOLS and not custom and not registered_capture:
             raise ValueError('unsupported tool')
         if type(confirm_identity) is not bool:
             raise ValueError('confirm_identity must be a boolean')
@@ -167,7 +161,7 @@ class DiscoveryManager:
         return {'id': rid, 'project_id': project_id, 'tool': tool, 'root': str(root), 'enabled': True}
 
     def _register_files(self, root_id, root, tool, include_history, *, file_snapshot=None):
-        files = self.files(root, tool) if file_snapshot is None else file_snapshot
+        files = self._files_for(root, tool) if file_snapshot is None else file_snapshot
         self.store.db.executemany(
             'INSERT INTO discovery_files(root_id,path,status) VALUES(?,?,?)',
             ((root_id, str(path), 'pending' if include_history else 'baseline') for path in files),
@@ -228,7 +222,7 @@ class DiscoveryManager:
             try:
                 identity = root.stat()
                 if stat.S_ISDIR(identity.st_mode) and f'{identity.st_dev}:{identity.st_ino}' == expected_identity:
-                    discovered[path, tool, expected_identity] = tuple(self.files(root, tool))
+                    discovered[path, tool, expected_identity] = tuple(self._files_for(root, tool))
             except (OSError, ValueError) as exc:
                 discovered[path, tool, expected_identity] = exc
         with self.store.lock:
@@ -330,7 +324,13 @@ class DiscoveryManager:
                     path = Path(item['path'])
                     state = item['status']
                     try:
-                        located = readable_log(path, row['tool'])
+                        is_registered_ext = (
+                            row['tool'] not in CAPTURE_TOOLS
+                            and custom_spec is None
+                            and self.registry is not None
+                            and self.registry.has_capture(row['tool'])
+                        )
+                        located = (path if path.is_file() else None) if is_registered_ext else readable_log(path, row['tool'])
                         if path.is_symlink() or not path.resolve().is_relative_to(root):
                             state = 'outside_root'
                         elif located is None:
@@ -339,6 +339,8 @@ class DiscoveryManager:
                             state = 'outside_root'
                         elif row['tool'] == 'cursor' or (custom_spec and path.suffix == '.jsonl'):
                             state = 'accepted'
+                        elif is_registered_ext:
+                            state = self._registered_file_state(root, row['tool'], path, row['project_id'])
                         elif path.suffix != '.jsonl':
                             state = 'unsupported'
                         elif row['tool'] == 'claude':
@@ -357,7 +359,13 @@ class DiscoveryManager:
                     "SELECT path FROM discovery_files WHERE root_id=? AND status='accepted'", (row['id'],)
                 ).fetchall():
                     path = Path(item['path'])
-                    located = readable_log(path, row['tool'])
+                    is_registered_ext = (
+                        row['tool'] not in CAPTURE_TOOLS
+                        and custom_spec is None
+                        and self.registry is not None
+                        and self.registry.has_capture(row['tool'])
+                    )
+                    located = (path if path.is_file() else None) if is_registered_ext else readable_log(path, row['tool'])
                     if (located is not None and not located.is_symlink() and not path.is_symlink()
                             and path.resolve().is_relative_to(root) and located.resolve().is_relative_to(root)):
                         allowed = tuple(r[0] for r in self.store.db.execute(
@@ -378,6 +386,20 @@ class DiscoveryManager:
             except (OSError, ValueError) as exc:
                 self.store.diagnostic(root_key, 'error', str(exc), **metadata)
         return sources
+
+    def _registered_file_state(self, root, tool, path, project_id):
+        from ..modules.agents.public import AdapterSource, SessionRef
+
+        adapter = self.registry.get_capture(tool)
+        hint = adapter.resolve(
+            AdapterSource(agent_id=tool, path=str(root)),
+            SessionRef(tool, '', str(path), '', str(path)),
+        )
+        if hint.confidence == 'exact' and hint.cwd:
+            return 'accepted' if self.store.resolve_project(hint.cwd) == project_id else 'unmatched'
+        if hint.confidence == 'ambiguous':
+            return 'unmatched'
+        return 'pending'
 
     def _antigravity_file_state(self, root, path, project_id):
         from ..modules.agents.public import AdapterSource, AntigravityCaptureAdapter, SessionRef

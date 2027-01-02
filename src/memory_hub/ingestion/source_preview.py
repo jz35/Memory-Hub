@@ -5,7 +5,7 @@ from pathlib import Path
 from ..common import canonical
 from ..retrieval.labels import cursor_slug
 from .autoproject import cursor_folder_key, resolve_cursor_folder
-from .discovery import read_claude_cwd
+from .adapters import read_claude_cwd
 
 _MATCH_ORDER = {"exact": 0, "parent": 1, "child": 2, "unknown": 3}
 _CLAUDE_PREVIEW_FILES = 96

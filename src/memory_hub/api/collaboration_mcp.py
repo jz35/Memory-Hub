@@ -34,10 +34,16 @@ def register_collaboration_tools(mcp, slot, readonly):
 
         return verify
 
+    def _resolve_runner(service, name):
+        reg = getattr(service.runtime, "agent_registry", None)
+        if reg is not None and reg.has_execute(name):
+            return reg.get_execute(name)
+        return service.runtime.collaboration_worker.registry.resolve(name)
+
     def parse(service, p, spec):
         require(isinstance(spec.get("lead_ref"), dict), "lead_ref required")
         task = TaskSpec(**dict(spec, lead_ref=LeadRef(**spec["lead_ref"])))
-        service.runtime.collaboration_worker.registry.resolve(task.worker_runner)
+        _resolve_runner(service, task.worker_runner)
         require(task.readonly or task.allowed_commands, "write tasks require a validation operation")
         for ref in task.history_evidence_refs:
             service.tasks._one("SELECT id FROM messages WHERE project_id=? AND id=?", p, ref)
@@ -54,7 +60,7 @@ def register_collaboration_tools(mcp, slot, readonly):
 
         def probe(name):
             try:
-                caps = service.runtime.collaboration_worker.registry.resolve(name).probe(policy)
+                caps = _resolve_runner(service, name).probe(policy)
                 return dict(name=name, resume=caps.supports_resume, controlled_tools=caps.controlled_tools)
             except Exception:
                 return None

@@ -132,7 +132,6 @@ def test_sqlite_handoff_roundtrip_scoping_drift_and_batch_evidence(tmp_path):
         # Drift probe flips workspace-dependent facts to stale.
         drifted_uc = build_structured_handoff_use_case(
             store,
-            experimental_enabled=True,
             workspace_probe=lambda pid, tid: {"git_head": "head-2", "workspace_digest": "sha256:moved"},
         )
         packed = drifted_uc.execute(hid_a, proj_a, max_chars=4000)
@@ -157,15 +156,26 @@ def test_sqlite_handoff_roundtrip_scoping_drift_and_batch_evidence(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_mcp_structured_handoff_rollback_switch(tmp_path):
+async def test_mcp_structured_handoff_unified_and_legacy_config_migration(tmp_path):
     config = HubConfig.initialize(tmp_path / "hub")
     config.port = _free_port()
     config.save()
 
-    # Default config promotes structured handoff to enabled (v0.8.1 default).
-    assert config.structured_handoff_enabled is True
-    assert config.structured_handoff_experimental is True
-    assert HubConfig.load(config.data_dir).structured_handoff_enabled is True
+    # Retired handoff rollback keys are ignored and stripped on save.
+    cfg_path = config.data_dir / "config.json"
+    raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    raw["structured_handoff_enabled"] = False
+    raw["structured_handoff_experimental"] = False
+    cfg_path.write_text(json.dumps(raw), encoding="utf-8")
+    migrated = HubConfig.load(config.data_dir)
+    assert migrated.deprecated_settings == {
+        "structured_handoff_enabled": False,
+        "structured_handoff_experimental": False,
+    }
+    migrated.save()
+    saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert "structured_handoff_enabled" not in saved
+    assert "structured_handoff_experimental" not in saved
 
     with closing(HubStore(config.db_path)) as store:
         pid = store.create_project("Demo", [])
@@ -212,14 +222,3 @@ async def test_mcp_structured_handoff_rollback_switch(tmp_path):
             )
             assert not batch.isError
             assert json.loads(batch.content[0].text)["items"][0]["text"] == "req text"
-
-            # Rollback: disabling structured_handoff_enabled restores legacy G3 behavior.
-            config.structured_handoff_enabled = False
-            off = await session.call_tool("get_structured_handoff", {"handoff_id": hid, "project_id": pid})
-            assert not off.isError
-            off_data = json.loads(off.content[0].text)
-            assert off_data["experimental_disabled"] is True
-            assert off_data["fallback"] == "legacy_g3"
-            assert off_data["handoff"]["summary"] == "Legacy G3 summary"
-            gh_off = await session.call_tool("get_handoff", {"handoff_id": hid, "project_id": pid})
-            assert "structured" not in json.loads(gh_off.content[0].text)

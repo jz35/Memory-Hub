@@ -49,7 +49,7 @@ def test_single_file_append_avoids_directory_enumeration(tmp_path):
 
     with closing(HubStore(tmp_path / "hub.sqlite3")) as hub:
         pid = hub.create_project("p", [str(proj)])
-        collector = _CountingCollector(hub, [Source("codex", str(src))], targeted_scheduling=True)
+        collector = _CountingCollector(hub, [Source("codex", str(src))])
         collector.scan_once()
         assert collector.iter_logs_calls == 1
 
@@ -126,10 +126,13 @@ def test_overflow_recovery_and_compressed_archive_zero_loss(tmp_path):
         assert total == 2
 
 
-def test_rollback_switch_persists_in_config(tmp_path):
+def test_retired_targeted_scheduling_flag_migrates_cleanly(tmp_path):
     cfg = HubConfig.initialize(tmp_path / "data")
-    assert cfg.targeted_scheduling is True
-    cfg.targeted_scheduling = False
-    cfg.save()
+    cfg_path = cfg.data_dir / "config.json"
+    raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    raw["targeted_scheduling"] = False
+    cfg_path.write_text(json.dumps(raw), encoding="utf-8")
     reloaded = HubConfig.load(tmp_path / "data")
-    assert reloaded.targeted_scheduling is False
+    assert reloaded.deprecated_settings == {"targeted_scheduling": False}
+    reloaded.save()
+    assert "targeted_scheduling" not in json.loads(cfg_path.read_text(encoding="utf-8"))

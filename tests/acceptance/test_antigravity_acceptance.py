@@ -100,7 +100,7 @@ def test_antigravity_v080_full_acceptance(tmp_path):
         pid_a = store.create_project("Alpha", [str(proj_a_dir)])
         pid_b = store.create_project("Beta", [str(proj_b_dir)])
         source = Source("antigravity", str(ag_root))
-        col = _CountingCollector(store, [source], targeted_scheduling=True)
+        col = _CountingCollector(store, [source])
         col.scan_once()
 
         # Verify exact project A ingestion, native_session_id, and dedup.
@@ -187,7 +187,7 @@ def test_antigravity_v080_full_acceptance(tmp_path):
 
     # Restart resume: reopen DB and confirm zero duplicates or loss.
     with closing(HubStore(db_path)) as reopened:
-        col2 = Collector(reopened, [Source("antigravity", str(ag_root))], targeted_scheduling=True)
+        col2 = Collector(reopened, [Source("antigravity", str(ag_root))])
         col2.scan_once()
         assert reopened.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid_a,)).fetchone()[0] == 3
         # Pause project A -> revocation stops new collection.

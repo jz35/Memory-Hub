@@ -15,14 +15,12 @@ from memory_hub.modules.agents.public import (
     check_cursor_compatibility,
     checkpoint_from_legacy_dict,
     checkpoint_to_legacy_dict,
-    collect_adapter_events,
-    compare_event_sequences,
     from_legacy_source,
     legacy_source_key,
     stable_event_id,
-    to_legacy_source,
 )
 from memory_hub.storage.store import HubStore
+from tests.modules._adapter_helpers import collect_adapter_events, compare_event_sequences
 
 
 def _write_codex_sample(folder, project_dir, *, compress=False):
@@ -211,8 +209,7 @@ def test_shared_capture_adapter_contract_and_legacy_parity(tmp_path, agent_id):
         assert sessions[0].kind == "subagent" and sessions[0].parent_session_id == "cx-parent"
 
     # Legacy compat round-trip
-    leg_src = to_legacy_source(source)
-    assert from_legacy_source(leg_src).agent_id == agent_id
+    assert from_legacy_source(Source(agent_id, str(src_dir))).agent_id == agent_id
     legacy_cp_dict = checkpoint_to_legacy_dict(cp)
     wrapped_cp = checkpoint_from_legacy_dict(cp.source_key, agent_id, legacy_cp_dict)
     assert wrapped_cp is not None and wrapped_cp.offset == cp.offset

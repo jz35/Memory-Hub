@@ -1,7 +1,6 @@
 """Public contract for the agents bounded context."""
 
 from .application.capability_matrix import ProjectCapabilityContext, evaluate_project_capabilities
-from .application.parity import collect_adapter_events, compare_event_sequences
 from .application.ports import (
     CaptureAdapter,
     ExecuteAdapter,
@@ -35,6 +34,7 @@ from .domain.declarative_jsonl import (
     validate_declarative_jsonl_config,
 )
 from .infrastructure.antigravity_adapter import AntigravityCaptureAdapter, lookup_antigravity_summary
+from .infrastructure.capability_adapters import RunnerExecuteAdapter
 from .infrastructure.custom_spec_adapter import CustomSpecCaptureAdapter
 from .infrastructure.declarative_jsonl_adapter import DeclarativeJsonlCaptureAdapter
 from .infrastructure.default_registry import build_default_agent_registry
@@ -43,7 +43,6 @@ from .infrastructure.legacy_compat import (
     checkpoint_to_legacy_dict,
     from_legacy_source,
     legacy_source_key,
-    to_legacy_source,
 )
 
 __all__ = [
@@ -68,6 +67,7 @@ __all__ = [
     "ReadBatch",
     "RecallAdapter",
     "ReviewAdapter",
+    "RunnerExecuteAdapter",
     "SessionRef",
     "UnifiedAgentAdapter",
     "WatchSpec",
@@ -75,8 +75,6 @@ __all__ = [
     "check_cursor_compatibility",
     "checkpoint_from_legacy_dict",
     "checkpoint_to_legacy_dict",
-    "collect_adapter_events",
-    "compare_event_sequences",
     "evaluate_project_capabilities",
     "extract_jsonl_record",
     "from_legacy_source",
@@ -84,6 +82,5 @@ __all__ = [
     "lookup_antigravity_summary",
     "resolve_effective_capabilities",
     "stable_event_id",
-    "to_legacy_source",
     "validate_declarative_jsonl_config",
 ]

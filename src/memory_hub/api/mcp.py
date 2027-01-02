@@ -147,6 +147,9 @@ def register_tools(mcp, slot, readonly):
         Separate confirmed facts, hypotheses, decisions, failed attempts, and unknowns.
         Optional source_session_id and topic_id must belong to this project.
         """
+        runtime = observe("create_handoff")
+        reg = getattr(runtime, "agent_registry", None)
+        allowed_tools = reg.list_handoff_ids() if reg is not None else None
         return mcp_write(
             "create_handoff",
             project_id,
@@ -165,6 +168,7 @@ def register_tools(mcp, slot, readonly):
             failed_attempts=failed_attempts,
             unknowns=unknowns,
             chained_from_handoff_id=chained_from_handoff_id,
+            allowed_tools=allowed_tools,
         )
 
     @mcp.tool(annotations=readonly)
@@ -183,14 +187,11 @@ def register_tools(mcp, slot, readonly):
         """
         result = mcp_read("get_handoff", handoff_id, max_chars, project_id=project_id)
         runtime = observe("get_handoff")
-        if runtime.config.structured_handoff_enabled and isinstance(result, dict):
+        if isinstance(result, dict):
             resolved_pid = result.get("project_id") or project_id
             if resolved_pid:
                 with runtime.store.lock:
-                    use_case = build_structured_handoff_use_case(
-                        runtime.store,
-                        enabled=True,
-                    )
+                    use_case = build_structured_handoff_use_case(runtime.store)
                     result["structured"] = use_case.execute(
                         handoff_id,
                         resolved_pid,
@@ -206,14 +207,10 @@ def register_tools(mcp, slot, readonly):
         max_chars: TextBudget = 12000,
         supports_mcp: bool = True,
     ) -> dict:
-        """Read a structured handoff (default) with drift checks, or fall back to legacy G3 when disabled."""
+        """Read a structured handoff with workspace drift checks."""
         runtime = observe("get_structured_handoff")
         with runtime.store.lock:
-            use_case = build_structured_handoff_use_case(
-                runtime.store,
-                enabled=runtime.config.structured_handoff_enabled,
-            )
-            return use_case.execute(
+            return build_structured_handoff_use_case(runtime.store).execute(
                 handoff_id,
                 project_id,
                 max_chars=max_chars,

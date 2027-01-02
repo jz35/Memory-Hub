@@ -38,15 +38,17 @@ class Handoffs:
                topic_id=None, source_session_id=None, *, from_tool=None,
                constraints=None, acceptance_criteria=None, verified_facts=None,
                hypotheses=None, decisions=None, failed_attempts=None, unknowns=None,
-               chained_from_handoff_id=None, git_head=None, workspace_digest=None):
+               chained_from_handoff_id=None, git_head=None, workspace_digest=None,
+               allowed_tools=None):
         title = _text(title, "title", 200, required=True)
         summary = _text(summary, "summary", 8000)
         next_steps = _entries(next_steps, "next_steps", 20, 1000)
         files = _entries(files, "files", 100, 512)
-        if to_tool not in CAPTURE_TOOLS:
-            raise ValueError("to_tool must be codex, cursor, claude or antigravity")
-        if from_tool is not None and from_tool not in CAPTURE_TOOLS:
-            raise ValueError("from_tool must be codex, cursor, claude or antigravity")
+        valid_tools = set(allowed_tools) | set(CAPTURE_TOOLS) if allowed_tools is not None else set(CAPTURE_TOOLS)
+        if to_tool not in valid_tools:
+            raise ValueError(f"to_tool must be one of {sorted(valid_tools)}")
+        if from_tool is not None and from_tool not in valid_tools:
+            raise ValueError(f"from_tool must be one of {sorted(valid_tools)}")
         with self.store.transaction():
             self.store.projects.require(project_id)
             if topic_id is not None:

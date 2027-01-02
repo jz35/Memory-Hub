@@ -9,9 +9,9 @@ from memory_hub.modules.agents.public import (
     AdapterSource,
     AntigravityCaptureAdapter,
     DeclarativeJsonlCaptureAdapter,
-    collect_adapter_events,
     validate_declarative_jsonl_config,
 )
+from tests.modules._adapter_helpers import collect_adapter_events
 
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "examples" / "custom-agent-jsonl.json"
 

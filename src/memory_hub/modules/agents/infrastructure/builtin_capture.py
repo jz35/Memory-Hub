@@ -1,6 +1,5 @@
 """Migrated Codex, Claude Code, and Cursor capture adapters implementing CaptureAdapter."""
 
-from collections.abc import Callable
 import hashlib
 import json
 import os
@@ -11,6 +10,7 @@ from ....ingestion.adapters import (
     parse_claude_record,
     parse_cursor_text,
     parse_record,
+    read_claude_cwd,
 )
 from ....ingestion.codex_archive import (
     archived_codex,
@@ -18,7 +18,6 @@ from ....ingestion.codex_archive import (
     logical_jsonl,
     open_transcript,
 )
-from ....ingestion.discovery import read_claude_cwd
 from ....ingestion.oversized_records import absolute_cwd
 from ..domain.capabilities import AgentDescriptor
 from ..domain.contracts import (
@@ -32,10 +31,9 @@ from ..domain.contracts import (
     stable_event_id,
 )
 from .jsonl_reader import (
-    DEFAULT_RECORD_LIMIT,
+    BaseCaptureAdapter,
     check_boundary,
     fallback_session,
-    read_jsonl_batch,
 )
 from .legacy_compat import legacy_source_key
 
@@ -108,57 +106,7 @@ def _read_codex_header(path: Path, compressed: bool) -> dict:
     return info
 
 
-class _BaseJsonlCaptureAdapter:
-    descriptor: AgentDescriptor
-    cursor_version: int = 1
-    compatible_cursor_versions: tuple[int, ...] = (1,)
-
-    def __init__(self, record_limit: int = DEFAULT_RECORD_LIMIT) -> None:
-        self.record_limit = record_limit
-
-    def discover(self, roots: tuple[str, ...] = ()) -> tuple[AdapterSource, ...]:
-        discovered: list[AdapterSource] = []
-        for raw in roots:
-            path = Path(raw)
-            if path.exists() and not path.is_symlink():
-                discovered.append(
-                    AdapterSource(
-                        agent_id=self.descriptor.agent_id,
-                        path=str(path.resolve()),
-                        source_id=legacy_source_key(self.descriptor.agent_id, path),
-                    )
-                )
-        return tuple(discovered)
-
-    def _read_jsonl_batch(
-        self,
-        source: AdapterSource,
-        session: SessionRef,
-        checkpoint: Checkpoint | None,
-        *,
-        max_bytes: int,
-        parse_line: Callable[[bytes], list],
-        allow_malformed_skip: bool,
-        stop=None,
-        prefix_hash_fn=None,
-    ) -> ReadBatch:
-        return read_jsonl_batch(
-            agent_id=self.descriptor.agent_id,
-            cursor_version=self.cursor_version,
-            compatible_cursor_versions=self.compatible_cursor_versions,
-            record_limit=self.record_limit,
-            source=source,
-            session=session,
-            checkpoint=checkpoint,
-            max_bytes=max_bytes,
-            parse_line=parse_line,
-            allow_malformed_skip=allow_malformed_skip,
-            stop=stop,
-            prefix_hash_fn=prefix_hash_fn,
-        )
-
-
-class CodexCaptureAdapter(_BaseJsonlCaptureAdapter):
+class CodexCaptureAdapter(BaseCaptureAdapter):
     descriptor = AgentDescriptor(
         agent_id="codex",
         display_name="Codex",
@@ -167,6 +115,64 @@ class CodexCaptureAdapter(_BaseJsonlCaptureAdapter):
     )
     cursor_version = 1
     compatible_cursor_versions = (1,)
+
+    def physical_path(self, path: Path) -> tuple[Path, bool]:
+        if path.is_file() and not path.is_symlink():
+            return path, False
+        archived = archived_codex(path)
+        if archived is not None:
+            return archived, True
+        return path, False
+
+    def prepare_session(
+        self,
+        source: AdapterSource,
+        path: Path,
+        cp: dict,
+        *,
+        source_key: str = "",
+    ) -> tuple[SessionRef, dict]:
+        physical, compressed = self.physical_path(path)
+        key = source_key or legacy_source_key("codex", path)
+        sid = str(cp.get("session") or "") if cp else ""
+        parent_id = ""
+        kind = "main"
+        agent_label = ""
+        meta: dict = {}
+        if path.suffix == ".jsonl" and not compressed and not cp.get("lineage_noted"):
+            header = _read_codex_header(path, False)
+            if header["session_id"]:
+                sid = header["session_id"]
+                parent_id = header["parent_session_id"]
+                kind = header["kind"]
+                agent_label = header["agent_label"]
+                meta["note_session"] = True
+            meta["checkpoint_fields"] = {"lineage_noted": True}
+        return (
+            SessionRef(
+                agent_id="codex",
+                source_key=key,
+                path=str(path),
+                native_session_id=sid,
+                parent_session_id=parent_id,
+                kind=kind,
+                agent_label=agent_label,
+                compressed=compressed,
+                physical_path=str(physical),
+            ),
+            meta,
+        )
+
+    def can_skip_unchanged(self, source, session, stat, identity, cp, meta) -> bool:
+        if session.compressed:
+            same = (
+                cp.get("storage") == "zstd"
+                and cp.get("container_size") == stat.st_size
+                and cp.get("container_mtime") == stat.st_mtime_ns
+                and cp.get("container_identity") == identity
+            )
+            return bool(same and cp.get("archive_complete") and not cp.get("parser_refresh"))
+        return super().can_skip_unchanged(source, session, stat, identity, cp, meta)
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
         root = Path(source.path).resolve()
@@ -233,7 +239,7 @@ class CodexCaptureAdapter(_BaseJsonlCaptureAdapter):
         )
 
 
-class ClaudeCaptureAdapter(_BaseJsonlCaptureAdapter):
+class ClaudeCaptureAdapter(BaseCaptureAdapter):
     descriptor = AgentDescriptor(
         agent_id="claude",
         display_name="Claude Code",
@@ -242,6 +248,10 @@ class ClaudeCaptureAdapter(_BaseJsonlCaptureAdapter):
     )
     cursor_version = 1
     compatible_cursor_versions = (1,)
+    tracks_malformed_counts = True
+
+    def malformed_warning_message(self, code: str = "invalid_transcript") -> str:
+        return "已跳过无法解析的 Claude Code 日志记录。"
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
         root = Path(source.path).resolve()
@@ -301,7 +311,7 @@ class ClaudeCaptureAdapter(_BaseJsonlCaptureAdapter):
         )
 
 
-class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
+class CursorCaptureAdapter(BaseCaptureAdapter):
     descriptor = AgentDescriptor(
         agent_id="cursor",
         display_name="Cursor",
@@ -310,6 +320,18 @@ class CursorCaptureAdapter(_BaseJsonlCaptureAdapter):
     )
     cursor_version = CURSOR_PARSER_VERSION
     compatible_cursor_versions = (1, CURSOR_PARSER_VERSION)
+    requires_cwd_for_shared_root = False
+
+    def is_snapshot_path(self, path: Path) -> bool:
+        return path.suffix == ".txt"
+
+    def can_skip_unchanged(self, source, session, stat, identity, cp, meta) -> bool:
+        if cp and cp.get("parser_version", 1) < self.cursor_version:
+            return False
+        return super().can_skip_unchanged(source, session, stat, identity, cp, meta)
+
+    def caught_up_detail(self, path: Path) -> str:
+        return "text export; no tool execution evidence in this format" if path.suffix == ".txt" else ""
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
         root = Path(source.path).resolve()

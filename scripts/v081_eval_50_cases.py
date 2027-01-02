@@ -452,7 +452,7 @@ def run_takeover_eval() -> dict:
                     else (lambda _p, _t, _h=cur_head, _d=cur_digest: {"git_head": _h, "workspace_digest": _d})
                 )
                 t0 = time.perf_counter()
-                packed = build_structured_handoff_use_case(store, enabled=True, workspace_probe=probe).execute(
+                packed = build_structured_handoff_use_case(store, workspace_probe=probe).execute(
                     hid, proj_a, max_chars=case["max_chars"], supports_mcp=True,
                     diff_text="diff --git a/x b/x\n" + ("+line\n" * 40 if case.get("tight_budget") else "+line\n"),
                 )
