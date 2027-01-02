@@ -5,7 +5,9 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
+import os
 import threading
+import time
 
 import pytest
 
@@ -285,7 +287,15 @@ def test_bulk_scan_mode_activates_and_restores_pragmas_on_completion_and_stop(tm
         for i in (0, 24, 25, 34):
             assert store.search_context(pid, f"bulk_mode_p6_{i}_1")["items"]
 
-        # Warm rescan must not activate bulk mode.
+        # Zero-event mtime_racy re-verification scan must not activate bulk mode.
+        transitions.clear()
+        col.scan_once()
+        assert transitions == []
+
+        # Aged clean warm rescan must also not activate bulk mode.
+        past = time.time() - 2.0
+        for fp in logs.glob("b*.jsonl"):
+            os.utime(fp, (past, past))
         transitions.clear()
         col.scan_once()
         assert transitions == []

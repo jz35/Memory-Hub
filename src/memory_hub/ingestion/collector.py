@@ -439,11 +439,12 @@ class Collector:
                         or batch_events >= max_events
                         or batch_bytes >= max_bytes
                     ):
+                        flushed_events = batch_events
                         more = self._flush_prepared_batch(prepared_batch, cp_cache=cp_cache) or more
                         prepared_batch.clear()
                         batch_events = 0
                         batch_bytes = 0
-                        if not bulk_mode and not self.stop.is_set():
+                        if not bulk_mode and flushed_events > 0 and not self.stop.is_set():
                             bulk_mode = True
                             db_obj = getattr(self.store, "database", None)
                             if db_obj is not None and hasattr(db_obj, "set_bulk_import_mode"):
