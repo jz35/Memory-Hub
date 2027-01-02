@@ -1,6 +1,6 @@
 """The one connection, lock and transaction for a local hub database."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 import sqlite3
 
@@ -46,6 +46,12 @@ CREATE TABLE IF NOT EXISTS auto_projects(project_id TEXT PRIMARY KEY REFERENCES 
 """
 
 
+DEFAULT_CACHE_SIZE_KIB = -32000
+DEFAULT_WAL_AUTOCHECKPOINT = 10000
+BULK_CACHE_SIZE_KIB = -65536
+BULK_WAL_AUTOCHECKPOINT = 32768
+
+
 class Database:
     def __init__(self, path):
         self.path = Path(path)
@@ -67,9 +73,9 @@ class Database:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("PRAGMA temp_store=MEMORY")
-        self.db.execute("PRAGMA cache_size=-32000")
+        self.db.execute(f"PRAGMA cache_size={DEFAULT_CACHE_SIZE_KIB}")
         self.db.execute("PRAGMA mmap_size=268435456")
-        self.db.execute("PRAGMA wal_autocheckpoint=10000")
+        self.db.execute(f"PRAGMA wal_autocheckpoint={DEFAULT_WAL_AUTOCHECKPOINT}")
         try:
             migrate(self.db, self.path, SCHEMA)
             # Additive index also applies to existing v6 stores, without a schema-version change.
@@ -86,6 +92,20 @@ class Database:
 
     def close(self):
         self.db.close()
+
+    def set_bulk_import_mode(self, enabled: bool) -> None:
+        with self.lock:
+            if enabled:
+                self.db.execute(f"PRAGMA cache_size={BULK_CACHE_SIZE_KIB}")
+                self.db.execute(f"PRAGMA wal_autocheckpoint={BULK_WAL_AUTOCHECKPOINT}")
+                return
+            with suppress(sqlite3.ProgrammingError):
+                self.db.execute(f"PRAGMA cache_size={DEFAULT_CACHE_SIZE_KIB}")
+                self.db.execute(f"PRAGMA wal_autocheckpoint={DEFAULT_WAL_AUTOCHECKPOINT}")
+                if self.depth == 0:
+                    with suppress(sqlite3.OperationalError):
+                        self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                self.db.execute("PRAGMA shrink_memory")
 
     @property
     def local_device_id(self) -> str:

@@ -228,3 +228,97 @@ def test_concurrent_reader_during_batched_cold_import_no_lock_errors(tmp_path):
         assert not errors, f"Reader errors during batched cold import: {errors}"
         assert reads >= 1
         assert writer.db.execute("SELECT count(*) FROM messages").fetchone()[0] == 800
+
+
+def test_bulk_scan_mode_activates_and_restores_pragmas_on_completion_and_stop(tmp_path):
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    logs = (tmp_path / "logs").resolve()
+    logs.mkdir()
+    for i in range(35):
+        fp = logs / f"b{i:02d}.jsonl"
+        body = _codex_meta(str(repo), f"bs{i}") + "".join(
+            _codex_msg("user", f"bm{i}_{j}", f"bulk_mode_p6_{i}_{j}") for j in range(2)
+        )
+        fp.write_text(body, encoding="utf-8")
+
+    with closing(HubStore(tmp_path / "bulk.sqlite3")) as store:
+        pid = store.create_project("BulkProj", [str(repo)])
+        col = Collector(store, [Source("codex", str(logs), pid)])
+        transitions: list[tuple[bool, int, int]] = []
+        flush_pragmas: list[tuple[int, int]] = []
+        real_set_bulk = store.database.set_bulk_import_mode
+        real_flush = col._flush_prepared_batch
+
+        def _track_bulk(enabled: bool) -> None:
+            real_set_bulk(enabled)
+            csz = store.db.execute("PRAGMA cache_size").fetchone()[0]
+            wac = store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0]
+            transitions.append((enabled, csz, wac))
+
+        def _track_flush(prepared_batch, *, cp_cache=None):
+            csz = store.db.execute("PRAGMA cache_size").fetchone()[0]
+            wac = store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0]
+            flush_pragmas.append((csz, wac))
+            return real_flush(prepared_batch, cp_cache=cp_cache)
+
+        store.database.set_bulk_import_mode = _track_bulk
+        col._flush_prepared_batch = _track_flush
+        col.scan_once()
+
+        assert [t[0] for t in transitions] == [True, False]
+        assert flush_pragmas[0] == (-32000, 10000)
+        assert flush_pragmas[1] == (-65536, 32768)
+        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -32000
+        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10000
+        assert store.db.execute("SELECT count(*) FROM messages").fetchone()[0] == 70
+        for i in (0, 24, 25, 34):
+            assert store.search_context(pid, f"bulk_mode_p6_{i}_1")["items"]
+
+        # Warm rescan must not activate bulk mode.
+        transitions.clear()
+        col.scan_once()
+        assert transitions == []
+
+    # Exception escaping _scan_sources after batch #1 must still restore default pragmas via finally.
+    with closing(HubStore(tmp_path / "bulk_abort.sqlite3")) as store:
+        pid = store.create_project("BulkAbortProj", [str(repo)])
+        col = Collector(store, [Source("codex", str(logs), pid)])
+        real_flush = col._flush_prepared_batch
+        flushes = 0
+
+        def _raise_on_second(prepared_batch, *, cp_cache=None):
+            nonlocal flushes
+            flushes += 1
+            if flushes == 2:
+                assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -65536
+                assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 32768
+                raise RuntimeError("boom on batch 2")
+            return real_flush(prepared_batch, cp_cache=cp_cache)
+
+        col._flush_prepared_batch = _raise_on_second
+        with pytest.raises(RuntimeError, match="boom on batch 2"):
+            col.scan_once()
+        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -32000
+        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10000
+
+    # Stop signal after batch #1 must also restore default pragmas via finally.
+    with closing(HubStore(tmp_path / "bulk_stop.sqlite3")) as store:
+        pid = store.create_project("BulkStopProj", [str(repo)])
+        col = Collector(store, [Source("codex", str(logs), pid)])
+        real_flush = col._flush_prepared_batch
+        flushes = 0
+
+        def _stop_on_second(prepared_batch, *, cp_cache=None):
+            nonlocal flushes
+            flushes += 1
+            res = real_flush(prepared_batch, cp_cache=cp_cache)
+            if flushes == 2:
+                assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -65536
+                col.stop.set()
+            return res
+
+        col._flush_prepared_batch = _stop_on_second
+        col.scan_once()
+        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -32000
+        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10000

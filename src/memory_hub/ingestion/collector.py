@@ -35,6 +35,9 @@ RACY_MTIME_WINDOW_NS = 50_000_000
 SCAN_BATCH_MAX_FILES = 25
 SCAN_BATCH_MAX_EVENTS = 2500
 SCAN_BATCH_MAX_BYTES = 4 * 1024 * 1024
+BULK_SCAN_BATCH_MAX_FILES = 100
+BULK_SCAN_BATCH_MAX_EVENTS = 10000
+BULK_SCAN_BATCH_MAX_BYTES = 16 * 1024 * 1024
 _DEFAULT_WATCH_GLOBS = ("*.jsonl", "*.txt", "*.jsonl.zst")
 
 
@@ -365,6 +368,7 @@ class Collector:
         prepared_batch: list[dict] = []
         batch_events = 0
         batch_bytes = 0
+        bulk_mode = False
         try:
             for source in sources:
                 if self.stop.is_set():
@@ -426,20 +430,32 @@ class Collector:
                     prepared_batch.append(prepared)
                     batch_events += len(prepared["batch"].events)
                     batch_bytes += prepared["est_bytes"]
+                    max_files = BULK_SCAN_BATCH_MAX_FILES if bulk_mode else SCAN_BATCH_MAX_FILES
+                    max_events = BULK_SCAN_BATCH_MAX_EVENTS if bulk_mode else SCAN_BATCH_MAX_EVENTS
+                    max_bytes = BULK_SCAN_BATCH_MAX_BYTES if bulk_mode else SCAN_BATCH_MAX_BYTES
                     if (
-                        len(prepared_batch) >= SCAN_BATCH_MAX_FILES
-                        or batch_events >= SCAN_BATCH_MAX_EVENTS
-                        or batch_bytes >= SCAN_BATCH_MAX_BYTES
+                        len(prepared_batch) >= max_files
+                        or batch_events >= max_events
+                        or batch_bytes >= max_bytes
                     ):
                         more = self._flush_prepared_batch(prepared_batch, cp_cache=cp_cache) or more
                         prepared_batch.clear()
                         batch_events = 0
                         batch_bytes = 0
+                        if not bulk_mode and not self.stop.is_set():
+                            bulk_mode = True
+                            db_obj = getattr(self.store, "database", None)
+                            if db_obj is not None and hasattr(db_obj, "set_bulk_import_mode"):
+                                db_obj.set_bulk_import_mode(True)
             if prepared_batch and not self.stop.is_set():
                 more = self._flush_prepared_batch(prepared_batch, cp_cache=cp_cache) or more
                 prepared_batch.clear()
             return more
         finally:
+            if bulk_mode:
+                db_obj = getattr(self.store, "database", None)
+                if db_obj is not None and hasattr(db_obj, "set_bulk_import_mode"):
+                    db_obj.set_bulk_import_mode(False)
             self._scan_stat_cache.clear()
             self._missing_diag_keys = None
 
