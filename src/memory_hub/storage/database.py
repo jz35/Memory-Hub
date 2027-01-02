@@ -76,6 +76,9 @@ class Database:
                             'ON messages(project_id,session_id,seq)')
             self.db.execute('CREATE INDEX IF NOT EXISTS links_message_topic '
                             'ON links(message_id,topic_id)')
+            self.has_fts_meta = bool(
+                self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fts_meta'").fetchone()
+            )
         except BaseException:
             self.close()
             raise

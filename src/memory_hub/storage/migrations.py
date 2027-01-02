@@ -14,7 +14,9 @@ from .memory_tasks import install as v22_schema
 
 from .structured_handoffs import install as v23_schema
 
-SCHEMA_VERSION = 23
+from .fts_meta import install as v24_schema
+
+SCHEMA_VERSION = 24
 
 
 def sync_identity_schema(db):
@@ -289,7 +291,7 @@ MIGRATIONS = {3: sync_identity_schema, 4: sync_queue_schema, 5: sync_client_sche
               6: sync_parking_schema, 7: v7_schema, 8: v8_schema, 9: v9_schema, 10: v10_schema,
               11: v11_schema, 12: v12_schema, 13: v13_schema, 14: v14_schema, 15: v15_schema,
               16: v16_schema, 17: v17_schema, 18: v18_schema, 19: v19_schema, 20: v20_schema, 21: v21_schema,
-              22: v22_schema, 23: v23_schema}
+              22: v22_schema, 23: v23_schema, 24: v24_schema}
 
 
 def _backup(path, version):

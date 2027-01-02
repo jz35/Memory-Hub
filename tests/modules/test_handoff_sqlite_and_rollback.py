@@ -99,7 +99,7 @@ def test_v22_to_v23_migration_creates_backup_and_reopens(tmp_path, monkeypatch):
             assert legacy.db.execute("PRAGMA user_version").fetchone()[0] == 22
 
     with closing(HubStore(db_path)) as upgraded:
-        assert upgraded.db.execute("PRAGMA user_version").fetchone()[0] == 23
+        assert upgraded.db.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
         assert upgraded.get_handoff(hid, project_id=pid)["summary"] == "Summary"
         tables = {
             row[0] for row in upgraded.db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
@@ -108,7 +108,7 @@ def test_v22_to_v23_migration_creates_backup_and_reopens(tmp_path, monkeypatch):
     assert list(tmp_path.glob("pre-v23-*.sqlite3"))
 
     with closing(HubStore(db_path)) as reopened:
-        assert reopened.db.execute("PRAGMA user_version").fetchone()[0] == 23
+        assert reopened.db.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
 
 
 def test_sqlite_handoff_roundtrip_scoping_drift_and_batch_evidence(tmp_path):
