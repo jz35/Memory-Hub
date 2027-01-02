@@ -298,7 +298,7 @@ async def test_watch_automatically_collects_new_message_and_stops(setup, monkeyp
         async def _scan(self):
             await super()._scan()
             self.scans += 1
-            if self.scans == 2:
+            if self.scans == 1:
                 self.initial_scans_complete.set()
 
     store, project, path = setup

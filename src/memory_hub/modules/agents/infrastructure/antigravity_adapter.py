@@ -263,7 +263,7 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
         source_key: str = "",
     ) -> tuple[SessionRef, dict]:
         key = source_key or legacy_source_key("antigravity", path)
-        if cp.get("confidence") == "exact" and not cp.get("parser_refresh"):
+        if cp.get("confidence") == "exact" and not cp.get("parser_refresh") and not cp.get("mtime_racy"):
             try:
                 st = path.stat()
                 if cp.get("size") == st.st_size and cp.get("mtime") == st.st_mtime_ns:
@@ -302,9 +302,15 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
             {"summary_db_mtime": summary_db_mtime, "checkpoint_fields": cp_fields},
         )
 
+    def fast_unchanged(self, path: Path, stat_result, cp: dict) -> bool:
+        if cp.get("confidence") != "exact":
+            return False
+        return super().fast_unchanged(path, stat_result, cp)
+
     def can_skip_unchanged(self, source, session, stat, identity, cp, meta) -> bool:
         return (
             not cp.get("parser_refresh")
+            and not cp.get("mtime_racy")
             and cp.get("size") == stat.st_size
             and cp.get("mtime") == stat.st_mtime_ns
             and (

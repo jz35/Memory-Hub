@@ -7,8 +7,10 @@ from fnmatch import fnmatch
 import hashlib
 import inspect
 import json
+import os
 from pathlib import Path
 import sys
+import time
 
 from watchfiles import awatch
 
@@ -27,6 +29,9 @@ from .targeted_scheduler import TargetedScheduler
 from .task_sessions import link_source_event, route
 
 MACOS_RESCAN_SECONDS = 10
+DEFAULT_HEALTHY_RESCAN_SECONDS = 300.0
+DEGRADED_RESCAN_SECONDS = 15.0
+RACY_MTIME_WINDOW_NS = 50_000_000
 _DEFAULT_WATCH_GLOBS = ("*.jsonl", "*.txt", "*.jsonl.zst")
 
 
@@ -56,17 +61,27 @@ class Collector:
         *,
         scheduler: TargetedScheduler | None = None,
         registry: AgentRegistry | None = None,
+        rescan_seconds: float | None = None,
+        watch_debounce_ms: int = 150,
+        watch_step_ms: int = 50,
+        root_poll_seconds: float = 5.0,
     ):
         self.store, self.sources, self.record_limit = store, sources, record_limit
         self.discovery, self.scout = discovery, scout
         self.scheduler = scheduler or TargetedScheduler()
         self.registry = registry if registry is not None else build_default_agent_registry(store=store)
+        self.rescan_seconds = rescan_seconds
+        self.watch_debounce_ms = max(10, int(watch_debounce_ms))
+        self.watch_step_ms = max(10, int(watch_step_ms))
+        self.root_poll_seconds = max(0.05, float(root_poll_seconds))
         self.stop = asyncio.Event()
         self._scan_lock = asyncio.Lock()
         self.scan_requested = asyncio.Event()
         self._targeted_ready = asyncio.Event()
         self._root_resolve_cache: dict[str, Path] = {}
         self._read_params_cache: dict[type, frozenset[str]] = {}
+        self._scan_stat_cache: dict[str, object] = {}
+        self._missing_diag_keys: set[str] | None = None
         self._watcher_backoff_base = 0.5
         self._watcher_backoff_max = 30.0
 
@@ -225,54 +240,58 @@ class Collector:
         requeued = 0
         sources = self._active_sources()
         root_cache = {}
-        batch = self.scheduler.pop_batch(max_items=max_files)
-        for item in batch:
-            if self.stop.is_set():
-                self.scheduler.complete(item.path)
+        while processed < max_files and not self.stop.is_set():
+            round_limit = min(max_files - processed, self.scheduler.max_concurrent_sources)
+            batch = self.scheduler.pop_batch(max_items=round_limit)
+            if not batch:
                 break
-            needs_more = False
-            try:
-                path = Path(item.path)
-                matches = [
-                    (src, root)
-                    for src, root in self._match_sources_for_path(path, sources, root_cache)
-                    if f"{src.tool}:{root}" == item.source_key
-                ]
-                if not matches:
-                    self.scheduler.drop_source(item.source_key)
-                for source, root in matches:
-                    root_key = (
-                        self.key(source, root)
-                        if source.authorized_root
-                        else "configured:" + self.key(source, root)
-                    )
-                    try:
-                        physical, _ = self._physical_log(source, path)
-                        self.check_boundary(source, physical if physical.exists() else path)
-                        needs_more = bool(self._sync(source, path)) or needs_more
-                        processed += 1
-                    except FileNotFoundError:
-                        self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
-                    except (ValueError, OSError) as exc:
-                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}", key=root_key)
-                    except Exception as exc:
-                        if self.stop.is_set() and isinstance(exc, InterruptedError):
-                            return {"processed": processed, "requeued": requeued, "recovered": False, "more": False}
-                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
-            finally:
-                was_requeued = self.scheduler.complete(item.path)
-                if needs_more and not was_requeued:
-                    root_hint = str(Path(item.path).parent)
-                    self.scheduler.enqueue(item.path, item.source_key, root_hint, priority="backfill")
-                    was_requeued = True
-                if was_requeued:
-                    requeued += 1
+            for item in batch:
+                if self.stop.is_set():
+                    self.scheduler.complete(item.path)
+                    break
+                needs_more = False
+                try:
+                    path = Path(item.path)
+                    matches = [
+                        (src, root)
+                        for src, root in self._match_sources_for_path(path, sources, root_cache)
+                        if f"{src.tool}:{root}" == item.source_key
+                    ]
+                    if not matches:
+                        self.scheduler.drop_source(item.source_key)
+                    for source, root in matches:
+                        root_key = (
+                            self.key(source, root)
+                            if source.authorized_root
+                            else "configured:" + self.key(source, root)
+                        )
+                        try:
+                            physical, _ = self._physical_log(source, path)
+                            self.check_boundary(source, physical if physical.exists() else path)
+                            needs_more = bool(self._sync(source, path)) or needs_more
+                            processed += 1
+                        except FileNotFoundError:
+                            self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                        except (ValueError, OSError) as exc:
+                            self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}", key=root_key)
+                        except Exception as exc:
+                            if self.stop.is_set() and isinstance(exc, InterruptedError):
+                                return {"processed": processed, "requeued": requeued, "recovered": False, "more": False}
+                            self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+                finally:
+                    was_requeued = self.scheduler.complete(item.path)
+                    if needs_more and not was_requeued:
+                        root_hint = str(Path(item.path).parent)
+                        self.scheduler.enqueue(item.path, item.source_key, root_hint, priority="backfill")
+                        was_requeued = True
+                    if was_requeued:
+                        requeued += 1
 
         overflow_roots = self.scheduler.consume_rescan_roots()
         recovered = False
         if overflow_roots and not self.stop.is_set():
             recovered = True
-            self.scan_once()
+            self.scan_roots(overflow_roots)
         return {
             "processed": processed,
             "requeued": requeued,
@@ -280,8 +299,36 @@ class Collector:
             "more": self.scheduler.has_pending(),
         }
 
+    def scan_roots(self, target_roots) -> bool:
+        """Rescan only active sources overlapping target_roots (falling back to full scan if none match)."""
+        if self.stop.is_set():
+            return False
+        self._root_resolve_cache.clear()
+        resolved_targets = []
+        for raw in target_roots:
+            try:
+                resolved_targets.append(self._resolve_root(raw))
+            except OSError:
+                continue
+        if not resolved_targets:
+            return False
+        sources = self._active_sources()
+        matched = []
+        for source in sources:
+            try:
+                src_root = self._resolve_root(source.path)
+            except OSError:
+                continue
+            if any(
+                src_root == tr or src_root.is_relative_to(tr) or tr.is_relative_to(src_root)
+                for tr in resolved_targets
+            ):
+                matched.append(source)
+        if not matched:
+            return self.scan_once()
+        return self._scan_sources(matched)
+
     def scan_once(self):
-        more = False
         if self.stop.is_set():
             return False
         self._root_resolve_cache.clear()
@@ -292,55 +339,70 @@ class Collector:
             except (OSError, ValueError) as exc:
                 self.store.diagnostic("auto-projects", "error", f"{type(exc).__name__}: {exc}")
         sources = self._active_sources(snapshot)
+        return self._scan_sources(sources)
+
+    def _scan_sources(self, sources):
+        more = False
+        self._scan_stat_cache = {}
         with self.store.lock:
             cp_cache = {
                 row[0]: json.loads(row[1])
                 for row in self.store.db.execute("SELECT source_id, state FROM checkpoints")
             }
-        for source in sources:
-            if self.stop.is_set():
-                return False
-            root = self._resolve_root(source.path)
-            root_key = self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root)
-            physical_root, root_compressed = self._physical_log(source, root)
-            archive = physical_root if root_compressed else None
-            if not root.exists() and archive is None:
-                file_missing = bool(source.authorized_root) or root.suffix in (".jsonl", ".txt")
-                self._diagnostic(
-                    source, root, "unavailable",
-                    "日志文件暂不可用。" if file_missing else "来源路径暂不可用。",
-                    key=root_key, code="file_missing" if file_missing else "source_missing",
+            self._missing_diag_keys = {
+                row[0]
+                for row in self.store.db.execute(
+                    "SELECT source_id FROM diagnostics WHERE detail=?", ("日志文件暂不可用。",)
                 )
-                continue
-            try:
-                boundary = archive if archive is not None and not root.exists() else Path(source.path)
-                self.check_boundary(source, boundary)
-            except (ValueError, OSError):
-                self._diagnostic(
-                    source, root, "error", "来源已离开授权目录或授权目录发生变化。",
-                    key=root_key, code="source_boundary",
-                )
-                continue
-            if not source.authorized_root:
-                self.store.ingest.clear_diagnostic(root_key)
-                self.store.ingest.clear_diagnostic(str(root), detail="source does not exist")
-            count = 0
-            for path in self._iter_logs(source, root, archive):
+            }
+        try:
+            for source in sources:
                 if self.stop.is_set():
                     return False
-                count += 1
-                if count > 10000:
-                    self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
-                    break
+                root = self._resolve_root(source.path)
+                root_key = self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root)
+                physical_root, root_compressed = self._physical_log(source, root)
+                archive = physical_root if root_compressed else None
+                if not root.exists() and archive is None:
+                    file_missing = bool(source.authorized_root) or root.suffix in (".jsonl", ".txt")
+                    self._diagnostic(
+                        source, root, "unavailable",
+                        "日志文件暂不可用。" if file_missing else "来源路径暂不可用。",
+                        key=root_key, code="file_missing" if file_missing else "source_missing",
+                    )
+                    continue
                 try:
-                    more = bool(self._sync(source, path, cp_cache=cp_cache)) or more
-                except FileNotFoundError:
-                    self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
-                except Exception as exc:
-                    if self.stop.is_set() and isinstance(exc, InterruptedError):
+                    boundary = archive if archive is not None and not root.exists() else Path(source.path)
+                    self.check_boundary(source, boundary)
+                except (ValueError, OSError):
+                    self._diagnostic(
+                        source, root, "error", "来源已离开授权目录或授权目录发生变化。",
+                        key=root_key, code="source_boundary",
+                    )
+                    continue
+                if not source.authorized_root:
+                    self.store.ingest.clear_diagnostic(root_key)
+                    self.store.ingest.clear_diagnostic(str(root), detail="source does not exist")
+                count = 0
+                for path in self._iter_logs(source, root, archive):
+                    if self.stop.is_set():
                         return False
-                    self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
-        return more
+                    count += 1
+                    if count > 10000:
+                        self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
+                        break
+                    try:
+                        more = bool(self._sync(source, path, cp_cache=cp_cache)) or more
+                    except FileNotFoundError:
+                        self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                    except Exception as exc:
+                        if self.stop.is_set() and isinstance(exc, InterruptedError):
+                            return False
+                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+            return more
+        finally:
+            self._scan_stat_cache.clear()
+            self._missing_diag_keys = None
 
     def _iter_logs(self, source, root, archive):
         if root.is_file() or archive is not None:
@@ -358,25 +420,59 @@ class Collector:
             return
         spec = adapter.watch_spec(self._adapter_source(source, root))
         ignore_dirs = set(spec.ignore_dirs)
-        for path in root.rglob("*"):
+        include_globs = spec.include_globs
+        supports_archives = spec.supports_archives
+        exclude_pairs = spec.exclude_if_sibling
+        pending = [str(root)]
+        while pending:
             if self.stop.is_set():
                 return
-            if path.is_symlink():
+            current = pending.pop()
+            try:
+                with os.scandir(current) as it:
+                    entries = list(it)
+            except OSError:
                 continue
-            if ignore_dirs and any(part in ignore_dirs for part in path.relative_to(root).parts[:-1]):
-                continue
-            if spec.supports_archives and path.name.endswith(".jsonl.zst"):
-                logical = logical_jsonl(path)
+            dir_files: set[str] = set()
+            file_entries = []
+            for entry in entries:
+                if self.stop.is_set():
+                    return
                 try:
-                    if logical.is_file() or not path.resolve().is_relative_to(root):
+                    if entry.is_symlink():
                         continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in ignore_dirs:
+                            pending.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        dir_files.add(entry.name)
+                        file_entries.append(entry)
                 except OSError:
                     continue
-                yield logical
-                continue
-            if not path.is_file() or not spec.matches_path(path):
-                continue
-            yield path
+            for entry in file_entries:
+                if self.stop.is_set():
+                    return
+                name = entry.name
+                if supports_archives and name.endswith(".jsonl.zst"):
+                    if name[:-4] in dir_files:
+                        continue
+                    path = Path(entry.path)
+                    try:
+                        if not path.resolve().is_relative_to(root):
+                            continue
+                    except OSError:
+                        continue
+                    yield logical_jsonl(path)
+                    continue
+                if not any(fnmatch(name, pat) for pat in include_globs):
+                    continue
+                if exclude_pairs and any(name == tgt and sib in dir_files for tgt, sib in exclude_pairs):
+                    continue
+                try:
+                    self._scan_stat_cache[entry.path] = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                yield Path(entry.path)
 
     @staticmethod
     def check_boundary(source, path):
@@ -477,6 +573,15 @@ class Collector:
         )
         key = source.tool + ":" + resolved_str
         cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
+        if cp_cache is not None and cp:
+            cached_st = self._scan_stat_cache.get(resolved_str)
+            fast_fn = getattr(adapter, "fast_unchanged", None)
+            if cached_st is not None and fast_fn is not None and fast_fn(path, cached_st, cp):
+                if self._missing_diag_keys is None or key in self._missing_diag_keys:
+                    self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+                    if self._missing_diag_keys is not None:
+                        self._missing_diag_keys.discard(key)
+                return False
         quarantine_on_rewrite = bool(getattr(adapter, "quarantine_on_rewrite", False))
         if cp.get("quarantined"):
             detail = (
@@ -526,6 +631,7 @@ class Collector:
             unchanged = (
                 not compressed
                 and not refreshing
+                and not cp.get("mtime_racy")
                 and cp.get("size") == stat.st_size
                 and cp.get("mtime") == stat.st_mtime_ns
             )
@@ -535,7 +641,10 @@ class Collector:
                     self._persist_session_lineage(source.tool, session_ref, meta)
                     if cp_fields:
                         self.store.save_checkpoint(key, {**cp, **cp_fields})
-            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            if self._missing_diag_keys is None or key in self._missing_diag_keys:
+                self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+                if self._missing_diag_keys is not None:
+                    self._missing_diag_keys.discard(key)
             return False
 
         if source.project_id and not any(
@@ -679,6 +788,10 @@ class Collector:
                 new_cp.update(cp_fields)
             if not compressed and finished:
                 new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+                if abs(time.time_ns() - stat.st_mtime_ns) < RACY_MTIME_WINDOW_NS:
+                    new_cp["mtime_racy"] = True
+                else:
+                    new_cp.pop("mtime_racy", None)
             self.store.save_checkpoint(key, new_cp)
             caught_up_fn = getattr(adapter, "caught_up_detail", lambda _p: "")
             detail = caught_up_fn(path)
@@ -835,11 +948,14 @@ class Collector:
                 await asyncio.sleep(0)
 
     async def run(self):
-        await self._scan()
         roots, watcher = None, None
         changed = self.scan_requested
         on_macos = sys.platform == "darwin"
-        rescan_seconds = MACOS_RESCAN_SECONDS if on_macos else 60
+        base_rescan = (
+            float(self.rescan_seconds)
+            if self.rescan_seconds is not None
+            else (MACOS_RESCAN_SECONDS if on_macos else DEFAULT_HEALTHY_RESCAN_SECONDS)
+        )
         watcher_backoff = self._watcher_backoff_base
         watcher_retry_at = 0.0
         watcher_had_error = False
@@ -861,8 +977,8 @@ class Collector:
             try:
                 async for changes in awatch(
                     *paths,
-                    debounce=2000,
-                    step=200,
+                    debounce=self.watch_debounce_ms,
+                    step=self.watch_step_ms,
                     force_polling=True if on_macos else None,
                     watch_filter=lambda _change, path: any(fnmatch(Path(path).name, pat) for pat in active_globs),
                 ):
@@ -873,39 +989,69 @@ class Collector:
                     await asyncio.to_thread(self.enqueue_changed_paths, [p for _, p in changes])
             except Exception as exc:
                 self.store.diagnostic("watcher", "error", str(exc))
-                for root_path in paths:
-                    self.scheduler.mark_root_rescan(root_path)
-                self._targeted_ready.set()
-                changed.set()
+                if paths:
+                    for root_path in paths:
+                        self.scheduler.mark_root_rescan(root_path)
+                    self._targeted_ready.set()
+                else:
+                    changed.set()
                 watcher_had_error = True
                 watcher_retry_at = asyncio.get_running_loop().time() + watcher_backoff
                 watcher_backoff = min(watcher_backoff * 2.0, self._watcher_backoff_max)
 
-        last_scan = asyncio.get_running_loop().time()
+        async def _wait_for_wake(timeout_s: float) -> None:
+            if timeout_s <= 0 or self.stop.is_set() or self._targeted_ready.is_set() or changed.is_set():
+                return
+            waiters = [
+                asyncio.create_task(self.stop.wait()),
+                asyncio.create_task(self._targeted_ready.wait()),
+                asyncio.create_task(changed.wait()),
+            ]
+            try:
+                await asyncio.wait(waiters, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in waiters:
+                    if not waiter.done():
+                        waiter.cancel()
+                await asyncio.gather(*waiters, return_exceptions=True)
+
+        roots = await asyncio.to_thread(current_roots)
+        if roots:
+            active_globs = await asyncio.to_thread(self._active_watch_globs)
+            watcher = asyncio.create_task(watch(roots, active_globs))
+            await asyncio.sleep(0)
+        await self._scan()
+        loop = asyncio.get_running_loop()
+        last_scan = loop.time()
+        last_root_poll = last_scan
         try:
             while not self.stop.is_set():
-                now = asyncio.get_running_loop().time()
-                selected = await asyncio.to_thread(current_roots)
-                if selected != roots:
-                    if watcher:
-                        watcher.cancel()
-                        with suppress(asyncio.CancelledError):
-                            await watcher
-                    roots = selected
-                    watcher_backoff = self._watcher_backoff_base
-                    watcher_retry_at = 0.0
-                    watcher_had_error = False
-                    if roots:
-                        active_globs = await asyncio.to_thread(self._active_watch_globs)
-                        watcher = asyncio.create_task(watch(roots, active_globs))
-                    else:
-                        watcher = None
-                    changed.set()
-                elif roots and (watcher is None or watcher.done()) and not self.stop.is_set():
+                now = loop.time()
+                if changed.is_set() or now - last_root_poll >= self.root_poll_seconds:
+                    last_root_poll = now
+                    selected = await asyncio.to_thread(current_roots)
+                    if selected != roots:
+                        if watcher:
+                            watcher.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await watcher
+                        roots = selected
+                        watcher_backoff = self._watcher_backoff_base
+                        watcher_retry_at = 0.0
+                        watcher_had_error = False
+                        if roots:
+                            active_globs = await asyncio.to_thread(self._active_watch_globs)
+                            watcher = asyncio.create_task(watch(roots, active_globs))
+                        else:
+                            watcher = None
+                        changed.set()
+                if roots and (watcher is None or watcher.done()) and not self.stop.is_set():
                     if now >= watcher_retry_at:
                         active_globs = await asyncio.to_thread(self._active_watch_globs)
                         watcher = asyncio.create_task(watch(roots, active_globs))
-                        changed.set()
+                        await asyncio.sleep(0)
+                        for root_path in roots:
+                            self.scheduler.mark_root_rescan(root_path)
                         self._targeted_ready.set()
                 if self._targeted_ready.is_set():
                     self._targeted_ready.clear()
@@ -914,19 +1060,20 @@ class Collector:
                     if outcome.get("more"):
                         self._targeted_ready.set()
                     if outcome.get("recovered"):
-                        last_scan = asyncio.get_running_loop().time()
-                if changed.is_set() or asyncio.get_running_loop().time() - last_scan >= rescan_seconds:
+                        last_scan = loop.time()
+                active_rescan = min(base_rescan, DEGRADED_RESCAN_SECONDS) if watcher_had_error else base_rescan
+                if changed.is_set() or loop.time() - last_scan >= active_rescan:
                     changed.clear()
                     await self._scan()
-                    last_scan = asyncio.get_running_loop().time()
-                now = asyncio.get_running_loop().time()
-                wait_s = 1.0
+                    last_scan = loop.time()
+                now = loop.time()
+                wait_s = min(
+                    max(0.0, (last_scan + active_rescan) - now),
+                    max(0.0, (last_root_poll + self.root_poll_seconds) - now),
+                )
                 if roots and (watcher is None or watcher.done()) and watcher_retry_at > now:
                     wait_s = min(wait_s, max(0.02, watcher_retry_at - now))
-                try:
-                    await asyncio.wait_for(self.stop.wait(), timeout=wait_s)
-                except TimeoutError:
-                    pass
+                await _wait_for_wake(wait_s)
         finally:
             self.stop.set()
             if watcher:

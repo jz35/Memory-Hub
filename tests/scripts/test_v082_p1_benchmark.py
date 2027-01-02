@@ -145,3 +145,41 @@ def test_search_reader_worker_does_not_block_event_loop(tmp_path):
     finally:
         reader.close()
     assert jitter < 0.15, f"Event loop blocked by reader worker: jitter={jitter:.3f}s"
+
+
+def test_calibrated_collector_skips_resolve_when_idle_and_tracks_queue_depth(tmp_path, monkeypatch):
+    bench = _load_mod("v082_p1_benchmark", BENCH_SCRIPT)
+    corpus = _load_mod("v082_p1_corpus", CORPUS_SCRIPT)
+    manifest = corpus.generate_corpus(
+        tmp_path / "corpus",
+        scale="XS",
+        profile="codex_only",
+        sources_override=1,
+        files_override=2,
+        messages_override=4,
+    )
+    db_path = tmp_path / "hub.sqlite3"
+    with closing(HubStore(db_path)) as store:
+        project_ids = {
+            key: store.create_project(key, [path]) for key, path in manifest["projects"].items()
+        }
+        sources = corpus.build_sources(manifest, project_ids, store=store)
+        col = bench._CalibratedCollector(store, sources)
+        col.reset_counters()
+        assert col.path_timings == {}
+
+        def _fail_norm(_path):
+            raise AssertionError("_norm must not be called during idle scan_once when path_timings is empty")
+
+        monkeypatch.setattr(col, "_norm", _fail_norm)
+        while col.scan_once():
+            pass
+
+        monkeypatch.undo()
+        target_path = manifest["probe_targets"][0]["path"]
+        enqueued = col.enqueue_changed_paths([target_path])
+        assert enqueued >= 1
+        assert col.queue_depth_max >= 1
+        col.reset_counters()
+        assert col.path_timings == {}
+

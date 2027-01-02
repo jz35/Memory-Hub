@@ -1,4 +1,4 @@
-"""Bounded, coalescing, priority-aware path scheduler for targeted incremental collection."""
+"""Bounded, coalescing, round-robin priority scheduler for targeted incremental collection."""
 
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ class ScheduledPath:
 
 
 class TargetedScheduler:
-    """Thread-safe bounded queue enforcing coalescing, history quota, and overflow recovery.
+    """Thread-safe bounded queue enforcing coalescing, round-robin fairness, and overflow recovery.
 
     Invariants:
     - Queue item count never exceeds `max_queue_items`.
@@ -24,6 +24,7 @@ class TargetedScheduler:
     - A path modified while in-flight is automatically re-queued on `complete()`.
     - At most one item per `source_key` is in-flight at once (per-source sequential commits).
     - Distinct in-flight sources never exceed `max_concurrent_sources`.
+    - Within each priority lane, popping rotates source rings round-robin to prevent starvation.
     """
 
     def __init__(
@@ -49,8 +50,11 @@ class TargetedScheduler:
         self.history_quota_ratio = history_quota_ratio
 
         self._lock = Lock()
-        self._live: OrderedDict[str, ScheduledPath] = OrderedDict()
-        self._backfill: OrderedDict[str, ScheduledPath] = OrderedDict()
+        self._live: OrderedDict[str, OrderedDict[str, ScheduledPath]] = OrderedDict()
+        self._backfill: OrderedDict[str, OrderedDict[str, ScheduledPath]] = OrderedDict()
+        self._path_index: dict[str, tuple[str, str]] = {}
+        self._live_count = 0
+        self._backfill_count = 0
         self._in_flight: dict[str, ScheduledPath] = {}
         self._in_flight_sources: set[str] = set()
         self._requeue_after_flight: dict[str, tuple[ScheduledPath, str]] = {}
@@ -60,12 +64,38 @@ class TargetedScheduler:
         self.coalesced_events = 0
         self.requeued_events = 0
 
-    def _queue_for(self, priority: str) -> OrderedDict[str, ScheduledPath]:
+    def _lane(self, priority: str) -> OrderedDict[str, OrderedDict[str, ScheduledPath]]:
         if priority == "live":
             return self._live
         if priority == "backfill":
             return self._backfill
         raise ValueError(f"unsupported priority: {priority!r}")
+
+    def _adjust_count(self, lane_name: str, delta: int) -> None:
+        if lane_name == "live":
+            self._live_count += delta
+        else:
+            self._backfill_count += delta
+
+    def _insert_locked(self, lane_name: str, item: ScheduledPath) -> None:
+        lane = self._lane(lane_name)
+        ring = lane.get(item.source_key)
+        if ring is None:
+            ring = OrderedDict()
+            lane[item.source_key] = ring
+        ring[item.path] = item
+        self._path_index[item.path] = (lane_name, item.source_key)
+        self._adjust_count(lane_name, 1)
+
+    def _remove_locked(self, path: str, lane_name: str, source_key: str) -> ScheduledPath:
+        lane = self._lane(lane_name)
+        ring = lane[source_key]
+        old = ring.pop(path)
+        if not ring:
+            del lane[source_key]
+        self._path_index.pop(path, None)
+        self._adjust_count(lane_name, -1)
+        return old
 
     def _enqueue_locked(
         self,
@@ -94,41 +124,43 @@ class TargetedScheduler:
             self.requeued_events += 1
             return True
 
-        # Coalesce if already queued in either lane
-        for lane_name, lane in (("live", self._live), ("backfill", self._backfill)):
-            if path in lane:
-                old = lane[path]
-                target_prio = "live" if ("live" in (lane_name, priority)) else "backfill"
-                delta = max(0, est - old.est_bytes)
-                if self._queued_bytes + delta > self.max_queue_bytes:
+        existing = self._path_index.get(path)
+        if existing is not None:
+            lane_name, old_source_key = existing
+            old = self._lane(lane_name)[old_source_key][path]
+            target_prio = "live" if ("live" in (lane_name, priority)) else "backfill"
+            delta = max(0, est - old.est_bytes)
+            if self._queued_bytes + delta > self.max_queue_bytes:
+                if root:
                     self._overflow_roots.add(root)
-                    self.overflow_events += 1
-                    return False
-                new_item = ScheduledPath(
-                    path=path,
-                    source_key=source_key,
-                    priority=target_prio,
-                    est_bytes=max(old.est_bytes, est),
-                )
-                if target_prio != lane_name:
-                    del lane[path]
-                    self._queue_for(target_prio)[path] = new_item
-                else:
-                    lane[path] = new_item
-                self._queued_bytes += delta
-                self.coalesced_events += 1
-                return True
+                self.overflow_events += 1
+                return False
+            new_item = ScheduledPath(
+                path=path,
+                source_key=source_key,
+                priority=target_prio,
+                est_bytes=max(old.est_bytes, est),
+            )
+            if target_prio != lane_name or old_source_key != source_key:
+                self._remove_locked(path, lane_name, old_source_key)
+                self._insert_locked(target_prio, new_item)
+            else:
+                self._lane(lane_name)[old_source_key][path] = new_item
+            self._queued_bytes += delta
+            self.coalesced_events += 1
+            return True
 
-        # Hard bounded queue check for new entry
-        total_items = len(self._live) + len(self._backfill)
+        total_items = self._live_count + self._backfill_count
         if total_items + 1 > self.max_queue_items or self._queued_bytes + est > self.max_queue_bytes:
             if root:
                 self._overflow_roots.add(root)
             self.overflow_events += 1
             return False
 
-        item = ScheduledPath(path=path, source_key=source_key, priority=priority, est_bytes=est)
-        self._queue_for(priority)[path] = item
+        self._insert_locked(
+            priority,
+            ScheduledPath(path=path, source_key=source_key, priority=priority, est_bytes=est),
+        )
         self._queued_bytes += est
         return True
 
@@ -142,24 +174,31 @@ class TargetedScheduler:
         est_bytes: int = 0,
     ) -> bool:
         """Enqueue a path with coalescing and bounded backpressure."""
-        self._queue_for(priority)  # validate priority eagerly
+        self._lane(priority)  # validate priority eagerly
         with self._lock:
             return self._enqueue_locked(path, source_key, root, priority, est_bytes)
 
     def _pop_eligible_from(
         self,
-        lane: OrderedDict[str, ScheduledPath],
+        lane_name: str,
         selected: list[ScheduledPath],
         limit: int,
     ) -> int:
+        lane = self._lane(lane_name)
         taken = 0
-        for key in list(lane.keys()):
+        for src_key in list(lane.keys()):
             if len(selected) >= limit or len(self._in_flight_sources) >= self.max_concurrent_sources:
                 break
-            item = lane[key]
-            if item.source_key in self._in_flight_sources:
+            if src_key in self._in_flight_sources:
                 continue
-            del lane[key]
+            ring = lane[src_key]
+            p_key, item = ring.popitem(last=False)
+            self._path_index.pop(p_key, None)
+            self._adjust_count(lane_name, -1)
+            if ring:
+                lane.move_to_end(src_key)
+            else:
+                del lane[src_key]
             self._queued_bytes = max(0, self._queued_bytes - item.est_bytes)
             self._in_flight[item.path] = item
             self._in_flight_sources.add(item.source_key)
@@ -168,7 +207,7 @@ class TargetedScheduler:
         return taken
 
     def pop_batch(self, max_items: int = 64) -> list[ScheduledPath]:
-        """Pop up to max_items honoring live priority, backfill minimum quota, and source isolation."""
+        """Pop up to max_items honoring live priority, backfill minimum quota, and round-robin fairness."""
         if max_items < 1:
             return []
         selected: list[ScheduledPath] = []
@@ -178,17 +217,16 @@ class TargetedScheduler:
                 return []
             reserve_backfill = (
                 max(1, int(eff_limit * self.history_quota_ratio))
-                if self._backfill and self.history_quota_ratio > 0
+                if self._backfill_count and self.history_quota_ratio > 0
                 else 0
             )
             live_cap = max(0, eff_limit - reserve_backfill)
-            if self._live and live_cap > 0:
-                self._pop_eligible_from(self._live, selected, live_cap)
-            if self._backfill and len(selected) < eff_limit:
-                self._pop_eligible_from(self._backfill, selected, eff_limit)
-            # Fill any remaining slots with live items (e.g., fewer backfill items than quota)
-            if self._live and len(selected) < eff_limit:
-                self._pop_eligible_from(self._live, selected, eff_limit)
+            if self._live_count and live_cap > 0:
+                self._pop_eligible_from("live", selected, live_cap)
+            if self._backfill_count and len(selected) < eff_limit:
+                self._pop_eligible_from("backfill", selected, eff_limit)
+            if self._live_count and len(selected) < eff_limit:
+                self._pop_eligible_from("live", selected, eff_limit)
         return selected
 
     def complete(self, path: str) -> bool:
@@ -214,11 +252,14 @@ class TargetedScheduler:
         """Remove all queued and pending-requeue entries for a paused or revoked source."""
         removed = 0
         with self._lock:
-            for lane in (self._live, self._backfill):
-                for key in [k for k, item in lane.items() if item.source_key == source_key]:
-                    dropped = lane.pop(key)
-                    self._queued_bytes = max(0, self._queued_bytes - dropped.est_bytes)
-                    removed += 1
+            for lane_name in ("live", "backfill"):
+                ring = self._lane(lane_name).pop(source_key, None)
+                if ring is not None:
+                    for p_key, item in ring.items():
+                        self._path_index.pop(p_key, None)
+                        self._queued_bytes = max(0, self._queued_bytes - item.est_bytes)
+                        removed += 1
+                    self._adjust_count(lane_name, -len(ring))
             for key in [k for k, (item, _root) in self._requeue_after_flight.items() if item.source_key == source_key]:
                 self._requeue_after_flight.pop(key, None)
                 removed += 1
@@ -237,18 +278,17 @@ class TargetedScheduler:
 
     def has_pending(self) -> bool:
         with self._lock:
-            return bool(self._live or self._backfill or self._overflow_roots)
+            return bool(self._live_count or self._backfill_count or self._overflow_roots)
 
     def stats(self) -> dict:
         with self._lock:
             return {
-                "live_queued": len(self._live),
-                "backfill_queued": len(self._backfill),
-                "total_queued": len(self._live) + len(self._backfill),
+                "live_queued": self._live_count,
+                "backfill_queued": self._backfill_count,
+                "total_queued": self._live_count + self._backfill_count,
                 "queued_bytes": self._queued_bytes,
                 "in_flight": len(self._in_flight),
                 "in_flight_sources": len(self._in_flight_sources),
-                "overflow_roots": len(self._overflow_roots),
                 "overflow_events": self.overflow_events,
                 "coalesced_events": self.coalesced_events,
                 "requeued_events": self.requeued_events,

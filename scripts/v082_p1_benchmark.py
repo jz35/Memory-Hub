@@ -307,14 +307,22 @@ class _CalibratedCollector(Collector):
         self.queue_depth_max = 0
         self._startup_marked = False
         self.path_timings: dict[str, dict[str, float]] = {}
+        self._norm_cache: dict[str, str] = {}
 
     def reset_counters(self) -> None:
         self.iter_logs_calls = 0
         self.files_enumerated = 0
         self.queue_depth_max = 0
+        self.path_timings.clear()
 
     def _norm(self, path: str | Path) -> str:
-        return str(Path(path).resolve())
+        raw = str(path)
+        cached = self._norm_cache.get(raw)
+        if cached is not None:
+            return cached
+        resolved = str(Path(path).resolve())
+        self._norm_cache[raw] = resolved
+        return resolved
 
     async def _scan(self):
         await super()._scan()
@@ -339,20 +347,23 @@ class _CalibratedCollector(Collector):
         for raw in changed_paths:
             key = self._norm(raw)
             self.path_timings.setdefault(key, {}).setdefault("enqueued_t", done)
-        pending = len(getattr(self.scheduler, "_pending", ()))
+        pending = int(self.scheduler.stats().get("total_queued", 0))
         if pending > self.queue_depth_max:
             self.queue_depth_max = pending
         return res
 
     def _sync(self, source, path, *, cp_cache=None):
+        if not self.path_timings:
+            return super()._sync(source, path, cp_cache=cp_cache)
         key = self._norm(path)
+        rec = self.path_timings.get(key)
+        if rec is None:
+            return super()._sync(source, path, cp_cache=cp_cache)
         t0 = time.perf_counter()
         res = super()._sync(source, path, cp_cache=cp_cache)
         t1 = time.perf_counter()
-        rec = self.path_timings.get(key)
-        if rec is not None:
-            rec.setdefault("sync_start_t", t0)
-            rec["commit_done_t"] = t1
+        rec.setdefault("sync_start_t", t0)
+        rec["commit_done_t"] = t1
         return res
 
 
@@ -577,6 +588,7 @@ async def _run_live_scenarios(
     soak_t0 = time.monotonic()
     prev_t = soak_t0
     prev_cpu = cpu_start
+    fixed_5min_window = None
     while time.monotonic() - soak_t0 < idle_seconds:
         step = min(idle_interval, max(0.05, idle_seconds - (time.monotonic() - soak_t0)))
         await asyncio.sleep(step)
@@ -584,6 +596,14 @@ async def _run_live_scenarios(
         cur_cpu = _cpu_seconds(proc)
         dt = max(1e-6, cur_t - prev_t)
         idle_cpu_samples.append(round(((cur_cpu - prev_cpu) / dt) * 100.0, 3))
+        if fixed_5min_window is None and (cur_t - soak_t0) >= 300.0:
+            elapsed_5m = cur_t - soak_t0
+            fixed_5min_window = {
+                "seconds": round(elapsed_5m, 3),
+                "cpu_pct_mean_single_core": round(((cur_cpu - cpu_start) / elapsed_5m) * 100.0, 3),
+                "iter_logs_calls": col.iter_logs_calls,
+                "files_enumerated": col.files_enumerated,
+            }
         prev_t, prev_cpu = cur_t, cur_cpu
         idle_rss_samples.append(round(proc.memory_info().rss / (1024 * 1024), 2))
         idle_threads.append(proc.num_threads())
@@ -599,6 +619,7 @@ async def _run_live_scenarios(
         "samples": len(idle_cpu_samples),
         "cpu_pct_mean_single_core": round(((cpu_end - cpu_start) / soak_wall) * 100.0, 3),
         "cpu_pct_max_sample_single_core": max(idle_cpu_samples) if idle_cpu_samples else 0.0,
+        "fixed_5min_window": fixed_5min_window,
         "rss_start_mib": round(rss_start, 2),
         "rss_end_mib": round(rss_end, 2),
         "rss_delta_mib": round(rss_end - rss_start, 2),
