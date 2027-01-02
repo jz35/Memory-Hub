@@ -32,21 +32,6 @@ def from_legacy_source(source: Source) -> AdapterSource:
     )
 
 
-def to_legacy_source(adapter_source: AdapterSource) -> Source:
-    """Convert an AdapterSource back to a legacy models.Source dataclass."""
-    custom_spec = adapter_source.options.get("custom_spec")
-    return Source(
-        tool=adapter_source.agent_id,
-        path=adapter_source.path,
-        project_id=adapter_source.project_id,
-        enabled=adapter_source.enabled,
-        project_filter=adapter_source.project_filter,
-        authorized_root=adapter_source.authorized_root,
-        root_identity=adapter_source.root_identity,
-        custom_spec=custom_spec,
-    )
-
-
 def checkpoint_from_legacy_dict(
     source_key: str,
     adapter_id: str,

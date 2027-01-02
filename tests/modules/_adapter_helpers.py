@@ -1,7 +1,6 @@
-"""Offline replay and sequence parity helpers for verifying migrated capture adapters."""
+"""Offline replay and sequence parity helpers for capture adapter tests."""
 
-from ..domain.contracts import AdapterSource, CapturedEvent, Checkpoint
-from .ports import CaptureAdapter
+from memory_hub.modules.agents.public import AdapterSource, CaptureAdapter, CapturedEvent, Checkpoint
 
 
 def collect_adapter_events(

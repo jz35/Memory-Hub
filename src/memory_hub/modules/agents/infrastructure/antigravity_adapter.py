@@ -1,6 +1,5 @@
 """Read-only Antigravity adapter supporting real transcripts, summaries DB, and legacy fixtures."""
 
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -18,6 +17,7 @@ from ..domain.contracts import (
     WatchSpec,
     stable_event_id,
 )
+from .jsonl_reader import BaseCaptureAdapter, discover_root_sources, scan_bounded_jsonl
 from .legacy_compat import legacy_source_key
 
 _TRANSCRIPT_NAMES = ("transcript.jsonl", "transcript_full.jsonl")
@@ -229,7 +229,7 @@ def _load_full_content_map(transcript_path: Path, root: Path, wanted_steps: set[
     return recovered
 
 
-class AntigravityCaptureAdapter:
+class AntigravityCaptureAdapter(BaseCaptureAdapter):
     """Read-only adapter for real Antigravity transcripts, summaries DB, and legacy fixtures."""
 
     descriptor = AgentDescriptor(
@@ -241,26 +241,57 @@ class AntigravityCaptureAdapter:
     )
     cursor_version = 1
     compatible_cursor_versions = (1,)
-    record_limit = 4 * 1024 * 1024
+    route_oversized_to_malformed = True
 
     def discover(self, roots: tuple[str, ...] = ()) -> tuple[AdapterSource, ...]:
-        discovered: list[AdapterSource] = []
-        for raw in roots:
-            root = Path(raw)
-            if not root.is_dir() or root.is_symlink():
-                continue
-            if any(
+        return discover_root_sources(
+            "antigravity",
+            roots,
+            require_dir=True,
+            predicate=lambda root: any(
                 (p.name in _TRANSCRIPT_NAMES) and p.is_file() and not p.is_symlink()
                 for p in root.rglob("*.jsonl")
-            ):
-                discovered.append(
-                    AdapterSource(
-                        agent_id="antigravity",
-                        path=str(root.resolve()),
-                        source_id=legacy_source_key("antigravity", root),
-                    )
-                )
-        return tuple(discovered)
+            ),
+        )
+
+    def prepare_session(self, source: AdapterSource, path: Path, cp: dict) -> tuple[SessionRef, dict]:
+        root = Path(source.path).resolve()
+        native_sid = _conversation_id(path, root)
+        _summary_paths, parent_id, summary_db_mtime = lookup_antigravity_summary(root, native_sid)
+        hint = _correlate_workspace(path, root)
+        effective_parent = parent_id if (parent_id and hint.confidence == "exact") else ""
+        cp_fields = {"confidence": hint.confidence}
+        if summary_db_mtime is not None:
+            cp_fields["summary_db_mtime"] = summary_db_mtime
+        return (
+            SessionRef(
+                agent_id="antigravity",
+                source_key=legacy_source_key("antigravity", path),
+                path=str(path),
+                native_session_id=native_sid,
+                parent_session_id=effective_parent,
+                kind="subagent" if effective_parent else "main",
+                physical_path=str(path),
+                hint=hint,
+            ),
+            {"summary_db_mtime": summary_db_mtime, "checkpoint_fields": cp_fields},
+        )
+
+    def can_skip_unchanged(self, source, session, stat, identity, cp, meta) -> bool:
+        return (
+            not cp.get("parser_refresh")
+            and cp.get("size") == stat.st_size
+            and cp.get("mtime") == stat.st_mtime_ns
+            and (
+                cp.get("confidence") == "exact"
+                or cp.get("summary_db_mtime") == meta.get("summary_db_mtime")
+            )
+        )
+
+    def malformed_warning_message(self, code: str = "invalid_transcript") -> str:
+        if code == "oversized_record":
+            return "已跳过超长 Antigravity 日志记录。"
+        return "已跳过无法解析或未知格式的 Antigravity 日志记录。"
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
         root = Path(source.path).resolve()
@@ -316,94 +347,56 @@ class AntigravityCaptureAdapter:
 
         pending_events: list[tuple[int, str, str, str | None, str, int | None, bool]] = []
         wanted_full_steps: set[int] = set()
-        diagnostics: list[dict] = []
-        consumed = hashlib.sha256()
-        end = offset
-        hit_eof = False
-        with path.open("rb") as fh:
-            remaining = offset
-            while remaining:
-                chunk = fh.read(min(65536, remaining))
-                if not chunk:
-                    break
-                consumed.update(chunk)
-                remaining -= len(chunk)
-            while end - offset < max_bytes:
-                start = fh.tell()
-                raw = fh.readline(self.record_limit + 1)
-                if not raw:
-                    hit_eof = True
-                    break
-                if len(raw) > self.record_limit:
-                    consumed.update(raw)
-                    saw_newline = raw.endswith(b"\n")
-                    while not saw_newline:
-                        extra = fh.readline(65536)
-                        if not extra:
-                            hit_eof = True
-                            break
-                        consumed.update(extra)
-                        if extra.endswith(b"\n"):
-                            saw_newline = True
-                    if not saw_newline:
-                        # Incomplete oversized tail line without trailing newline: hold checkpoint.
-                        break
-                    end = fh.tell()
-                    diagnostics.append({
-                        "code": "oversized_record",
-                        "offset": start,
-                        "bytes": end - start,
-                        "context": {"session_known": False, "cwd_known": False},
-                    })
-                    continue
-                if not raw.endswith(b"\n"):
-                    break
-                consumed.update(raw)
-                end = fh.tell()
-                if not raw.strip():
-                    continue
-                try:
-                    obj = json.loads(raw.decode("utf-8-sig"))
-                except ValueError as exc:
-                    diagnostics.append({"code": "invalid_json", "offset": start, "detail": str(exc)})
-                    continue
-                if not isinstance(obj, dict):
-                    diagnostics.append({"code": "unknown_format", "offset": start, "keys": []})
-                    continue
+        records, diagnostics, end, prefix_hash_hex, hit_eof = scan_bounded_jsonl(
+            path,
+            offset=offset,
+            record_limit=self.record_limit,
+            max_bytes=max_bytes,
+            drain_oversized=True,
+        )
+        for start, raw in records:
+            try:
+                obj = json.loads(raw.decode("utf-8-sig"))
+            except ValueError as exc:
+                diagnostics.append({"code": "invalid_json", "offset": start, "detail": str(exc)})
+                continue
+            if not isinstance(obj, dict):
+                diagnostics.append({"code": "unknown_format", "offset": start, "keys": []})
+                continue
 
-                rec_type = obj.get("type")
-                if isinstance(rec_type, str) and rec_type in _AG_KNOWN_TYPES:
-                    src = obj.get("source")
-                    content = obj.get("content")
-                    step_idx = obj.get("step_index") if isinstance(obj.get("step_index"), int) else None
-                    truncated = "content" in (obj.get("truncated_fields") or ())
-                    if rec_type == "USER_INPUT":
-                        if src in (None, "", "USER_EXPLICIT") and isinstance(content, str) and content.strip():
-                            ts = obj.get("created_at") if isinstance(obj.get("created_at"), str) else None
-                            nid = f"{session.native_session_id}:step-{step_idx}" if step_idx is not None else ""
-                            if truncated and step_idx is not None:
-                                wanted_full_steps.add(step_idx)
-                            pending_events.append((start, "user", content, ts, nid, step_idx, truncated))
-                    elif rec_type == "PLANNER_RESPONSE":
-                        if src in (None, "", "MODEL") and isinstance(content, str) and content.strip():
-                            ts = obj.get("created_at") if isinstance(obj.get("created_at"), str) else None
-                            nid = f"{session.native_session_id}:step-{step_idx}" if step_idx is not None else ""
-                            if truncated and step_idx is not None:
-                                wanted_full_steps.add(step_idx)
-                            pending_events.append((start, "assistant", content, ts, nid, step_idx, truncated))
-                    # SYSTEM_MESSAGE, CHECKPOINT, GENERIC, and tool-only PLANNER_RESPONSE are skipped silently.
-                    continue
+            rec_type = obj.get("type")
+            if isinstance(rec_type, str) and rec_type in _AG_KNOWN_TYPES:
+                src = obj.get("source")
+                content = obj.get("content")
+                step_idx = obj.get("step_index") if isinstance(obj.get("step_index"), int) else None
+                truncated = "content" in (obj.get("truncated_fields") or ())
+                if rec_type == "USER_INPUT":
+                    if src in (None, "", "USER_EXPLICIT") and isinstance(content, str) and content.strip():
+                        ts = obj.get("created_at") if isinstance(obj.get("created_at"), str) else None
+                        nid = f"{session.native_session_id}:step-{step_idx}" if step_idx is not None else ""
+                        if truncated and step_idx is not None:
+                            wanted_full_steps.add(step_idx)
+                        pending_events.append((start, "user", content, ts, nid, step_idx, truncated))
+                elif rec_type == "PLANNER_RESPONSE":
+                    if src in (None, "", "MODEL") and isinstance(content, str) and content.strip():
+                        ts = obj.get("created_at") if isinstance(obj.get("created_at"), str) else None
+                        nid = f"{session.native_session_id}:step-{step_idx}" if step_idx is not None else ""
+                        if truncated and step_idx is not None:
+                            wanted_full_steps.add(step_idx)
+                        pending_events.append((start, "assistant", content, ts, nid, step_idx, truncated))
+                # SYSTEM_MESSAGE, CHECKPOINT, GENERIC, and tool-only PLANNER_RESPONSE are skipped silently.
+                continue
 
-                role = obj.get("role")
-                body = obj.get("text") if isinstance(obj.get("text"), str) else obj.get("content")
-                if role not in ("user", "assistant") or not isinstance(body, str) or not body.strip():
-                    diagnostics.append(
-                        {"code": "unknown_format", "offset": start, "keys": sorted(obj.keys())}
-                    )
-                    continue
-                native_id = obj.get("id") if isinstance(obj.get("id"), str) else ""
-                ts = obj.get("timestamp") if isinstance(obj.get("timestamp"), str) else None
-                pending_events.append((start, role, body, ts, native_id, None, False))
+            role = obj.get("role")
+            body = obj.get("text") if isinstance(obj.get("text"), str) else obj.get("content")
+            if role not in ("user", "assistant") or not isinstance(body, str) or not body.strip():
+                diagnostics.append(
+                    {"code": "unknown_format", "offset": start, "keys": sorted(obj.keys())}
+                )
+                continue
+            native_id = obj.get("id") if isinstance(obj.get("id"), str) else ""
+            ts = obj.get("timestamp") if isinstance(obj.get("timestamp"), str) else None
+            pending_events.append((start, role, body, ts, native_id, None, False))
 
         full_map = _load_full_content_map(path, root, wanted_full_steps) if wanted_full_steps else {}
         events: list[CapturedEvent] = []
@@ -436,7 +429,7 @@ class AntigravityCaptureAdapter:
             cursor_version=self.cursor_version,
             offset=end,
             generation=generation,
-            prefix_hash=consumed.hexdigest(),
+            prefix_hash=prefix_hash_hex,
             identity=identity,
             cursor={"finished": finished, "confidence": session.hint.confidence},
         )

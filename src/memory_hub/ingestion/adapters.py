@@ -136,6 +136,35 @@ def claude_context(obj: dict) -> tuple[str, str]:
     return "", ""
 
 
+def read_claude_cwd(path):
+    """Return the first verified working directory or the discovery state of an unreadable prefix."""
+    # Queue and file history records can precede the first message with a working directory.
+    remaining = 256 * 1024
+    invalid = False
+    with path.open("rb") as stream:
+        for _ in range(64):
+            raw = stream.readline(remaining + 1)
+            if len(raw) > remaining:
+                break
+            if not raw.endswith(b"\n"):
+                return "", "invalid" if invalid else "pending"
+            remaining -= len(raw)
+            if not raw.strip():
+                continue
+            try:
+                record = json.loads(raw)
+            except (ValueError, RecursionError):
+                invalid = True
+                continue
+            if not isinstance(record, dict):
+                invalid = True
+                continue
+            _, cwd = claude_context(record)
+            if cwd:
+                return cwd, "matched"
+    return "", "invalid" if invalid else "metadata_limit"
+
+
 def parse_claude_record(raw: str | bytes) -> list[Event]:
     obj = _json_record(raw)
     role = obj.get("type")

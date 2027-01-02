@@ -6,17 +6,210 @@ from pathlib import Path
 
 from ....ingestion.codex_archive import UNCOMPRESSED_LINE_CEILING, archived_codex, open_transcript, prefix_digest
 from ....ingestion.oversized_records import absolute_cwd, read_oversized_line
+from ..domain.capabilities import AgentDescriptor
 from ..domain.contracts import (
     AdapterSource,
     CapturedEvent,
     Checkpoint,
+    ProjectHint,
     ReadBatch,
     SessionRef,
     check_cursor_compatibility,
     stable_event_id,
 )
+from .legacy_compat import legacy_source_key
 
 DEFAULT_RECORD_LIMIT = 4 * 1024 * 1024
+
+
+def discover_root_sources(
+    agent_id: str,
+    roots: tuple[str, ...],
+    *,
+    require_dir: bool = False,
+    predicate: Callable[[Path], bool] | None = None,
+    options_fn: Callable[[Path], dict] | None = None,
+) -> tuple[AdapterSource, ...]:
+    """Build AdapterSource entries for existing non-symlink roots."""
+    out: list[AdapterSource] = []
+    for raw in roots:
+        path = Path(raw)
+        exists = path.is_dir() if require_dir else path.exists()
+        if not exists or path.is_symlink():
+            continue
+        if predicate is not None and not predicate(path):
+            continue
+        out.append(
+            AdapterSource(
+                agent_id=agent_id,
+                path=str(path.resolve()),
+                source_id=legacy_source_key(agent_id, path),
+                options=options_fn(path) if options_fn is not None else {},
+            )
+        )
+    return tuple(out)
+
+
+def scan_bounded_jsonl(
+    path: Path,
+    *,
+    offset: int,
+    record_limit: int,
+    max_bytes: int,
+    drain_oversized: bool = False,
+) -> tuple[list[tuple[int, bytes]], list[dict], int, str, bool]:
+    """Read complete bounded JSONL lines from offset while tracking sha256 prefix hash."""
+    records: list[tuple[int, bytes]] = []
+    diagnostics: list[dict] = []
+    consumed = hashlib.sha256()
+    end = offset
+    hit_eof = False
+    with path.open("rb") as fh:
+        remaining = offset
+        while remaining:
+            chunk = fh.read(min(65536, remaining))
+            if not chunk:
+                break
+            consumed.update(chunk)
+            remaining -= len(chunk)
+        while end - offset < max_bytes:
+            start = fh.tell()
+            raw = fh.readline(record_limit + 1)
+            if not raw:
+                hit_eof = True
+                break
+            if len(raw) > record_limit:
+                if not drain_oversized:
+                    diagnostics.append({"code": "oversized_record", "offset": start})
+                    break
+                consumed.update(raw)
+                saw_newline = raw.endswith(b"\n")
+                while not saw_newline:
+                    extra = fh.readline(65536)
+                    if not extra:
+                        hit_eof = True
+                        break
+                    consumed.update(extra)
+                    if extra.endswith(b"\n"):
+                        saw_newline = True
+                if not saw_newline:
+                    break
+                end = fh.tell()
+                diagnostics.append({
+                    "code": "oversized_record",
+                    "offset": start,
+                    "bytes": end - start,
+                    "context": {"session_known": False, "cwd_known": False},
+                })
+                continue
+            if not raw.endswith(b"\n"):
+                break
+            consumed.update(raw)
+            end = fh.tell()
+            if not raw.strip():
+                continue
+            records.append((start, raw))
+    return records, diagnostics, end, consumed.hexdigest(), hit_eof
+
+
+class BaseCaptureAdapter:
+    """Shared default lifecycle hooks for CaptureAdapter implementations."""
+
+    descriptor: AgentDescriptor
+    cursor_version: int = 1
+    compatible_cursor_versions: tuple[int, ...] = (1,)
+    quarantine_on_rewrite: bool = False
+    tracks_malformed_counts: bool = False
+
+    def __init__(self, record_limit: int = DEFAULT_RECORD_LIMIT) -> None:
+        self.record_limit = record_limit
+
+    def discover(self, roots: tuple[str, ...] = ()) -> tuple[AdapterSource, ...]:
+        return discover_root_sources(self.descriptor.agent_id, roots)
+
+    def is_snapshot_path(self, path: Path) -> bool:
+        return False
+
+    def physical_path(self, path: Path) -> tuple[Path, bool]:
+        return path, False
+
+    def prepare_session(self, source: AdapterSource, path: Path, cp: dict) -> tuple[SessionRef, dict]:
+        physical, compressed = self.physical_path(path)
+        ref = SessionRef(
+            agent_id=source.agent_id,
+            source_key=legacy_source_key(source.agent_id, path),
+            path=str(path),
+            native_session_id=fallback_session(path),
+            compressed=compressed,
+            physical_path=str(physical),
+        )
+        hint = self.resolve(source, ref)
+        return (
+            SessionRef(
+                agent_id=ref.agent_id,
+                source_key=ref.source_key,
+                path=ref.path,
+                native_session_id=ref.native_session_id,
+                compressed=compressed,
+                physical_path=str(physical),
+                hint=hint,
+            ),
+            {},
+        )
+
+    def can_skip_unchanged(
+        self,
+        source: AdapterSource,
+        session: SessionRef,
+        stat,
+        identity: str,
+        cp: dict,
+        meta: dict,
+    ) -> bool:
+        return (
+            not session.compressed
+            and not cp.get("parser_refresh")
+            and cp.get("size") == stat.st_size
+            and cp.get("mtime") == stat.st_mtime_ns
+        )
+
+    def malformed_warning_message(self, code: str = "invalid_transcript") -> str:
+        return "已跳过无法解析的日志记录。"
+
+    def caught_up_detail(self, path: Path) -> str:
+        return ""
+
+    def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
+        return session.hint
+
+    def _read_jsonl_batch(
+        self,
+        source: AdapterSource,
+        session: SessionRef,
+        checkpoint: Checkpoint | None,
+        *,
+        max_bytes: int,
+        parse_line: Callable[[bytes], list],
+        allow_malformed_skip: bool,
+        opener_factory: Callable[[Path, bool], Callable] | None = None,
+        stop=None,
+        prefix_hash_fn=None,
+    ) -> ReadBatch:
+        return read_jsonl_batch(
+            agent_id=self.descriptor.agent_id,
+            cursor_version=self.cursor_version,
+            compatible_cursor_versions=self.compatible_cursor_versions,
+            record_limit=self.record_limit,
+            source=source,
+            session=session,
+            checkpoint=checkpoint,
+            max_bytes=max_bytes,
+            parse_line=parse_line,
+            allow_malformed_skip=allow_malformed_skip,
+            opener_factory=opener_factory,
+            stop=stop,
+            prefix_hash_fn=prefix_hash_fn,
+        )
 
 
 def fallback_session(path: Path) -> str:

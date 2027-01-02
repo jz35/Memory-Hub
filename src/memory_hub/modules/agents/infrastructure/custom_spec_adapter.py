@@ -14,19 +14,26 @@ from ..domain.contracts import (
     SessionRef,
     WatchSpec,
 )
-from .jsonl_reader import DEFAULT_RECORD_LIMIT, fallback_session, read_jsonl_batch
+from .jsonl_reader import (
+    DEFAULT_RECORD_LIMIT,
+    BaseCaptureAdapter,
+    discover_root_sources,
+    fallback_session,
+)
 from .legacy_compat import legacy_source_key
 
 
-class CustomSpecCaptureAdapter:
+class CustomSpecCaptureAdapter(BaseCaptureAdapter):
     """Wraps custom_sources specs behind the unified CaptureAdapter protocol."""
 
     cursor_version = 1
     compatible_cursor_versions = (1,)
+    quarantine_on_rewrite = True
+    tracks_malformed_counts = True
 
     def __init__(self, agent_id: str, custom_spec: dict, *, record_limit: int = DEFAULT_RECORD_LIMIT) -> None:
+        super().__init__(record_limit=record_limit)
         self.custom_spec = custom_spec
-        self.record_limit = record_limit
         self.descriptor = AgentDescriptor(
             agent_id=agent_id,
             display_name=custom_spec.get("source", {}).get("name", agent_id),
@@ -36,15 +43,10 @@ class CustomSpecCaptureAdapter:
         )
 
     def discover(self, roots: tuple[str, ...] = ()) -> tuple[AdapterSource, ...]:
-        return tuple(
-            AdapterSource(
-                agent_id=self.descriptor.agent_id,
-                path=str(Path(raw).resolve()),
-                source_id=legacy_source_key(self.descriptor.agent_id, raw),
-                options={"custom_spec": dict(self.custom_spec)},
-            )
-            for raw in roots
-            if Path(raw).exists() and not Path(raw).is_symlink()
+        return discover_root_sources(
+            self.descriptor.agent_id,
+            roots,
+            options_fn=lambda _: {"custom_spec": dict(self.custom_spec)},
         )
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
@@ -93,14 +95,10 @@ class CustomSpecCaptureAdapter:
             ev = parse_custom_record(raw, self.custom_spec)
             return [ev] if ev is not None else []
 
-        return read_jsonl_batch(
-            agent_id=self.descriptor.agent_id,
-            cursor_version=self.cursor_version,
-            compatible_cursor_versions=self.compatible_cursor_versions,
-            record_limit=self.record_limit,
-            source=source,
-            session=session,
-            checkpoint=checkpoint,
+        return self._read_jsonl_batch(
+            source,
+            session,
+            checkpoint,
             max_bytes=max_bytes,
             parse_line=_parse,
             allow_malformed_skip=True,
