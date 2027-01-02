@@ -75,6 +75,8 @@ class Collector:
         self.scan_requested = asyncio.Event()
         self._targeted_ready = asyncio.Event()
         self._root_resolve_cache: dict[str, Path] = {}
+        self._watcher_backoff_base = 0.5
+        self._watcher_backoff_max = 30.0
 
     def _capture_adapter_for(self, source):
         if self.registry is None:
@@ -1114,6 +1116,9 @@ class Collector:
         changed = self.scan_requested
         on_macos = sys.platform == "darwin"
         rescan_seconds = MACOS_RESCAN_SECONDS if on_macos else 60
+        watcher_backoff = self._watcher_backoff_base
+        watcher_retry_at = 0.0
+        watcher_had_error = False
 
         def current_roots():
             paths = [s.path for s in self.sources if s.enabled]
@@ -1126,6 +1131,7 @@ class Collector:
                                  for p in paths if Path(p).exists()}))
 
         async def watch(paths):
+            nonlocal watcher_backoff, watcher_retry_at, watcher_had_error
             try:
                 async for changes in awatch(
                     *paths,
@@ -1136,6 +1142,10 @@ class Collector:
                     force_polling=True if on_macos else None,
                     watch_filter=lambda change, path: path.endswith((".jsonl", ".txt", ".jsonl.zst")),
                 ):
+                    if watcher_had_error:
+                        watcher_had_error = False
+                        watcher_backoff = self._watcher_backoff_base
+                        await asyncio.to_thread(self.store.ingest.clear_diagnostic, "watcher")
                     if self.targeted_scheduling:
                         await asyncio.to_thread(self.enqueue_changed_paths, [p for _, p in changes])
                     else:
@@ -1145,11 +1155,16 @@ class Collector:
                 if self.targeted_scheduling:
                     for root_path in paths:
                         self.scheduler.mark_root_rescan(root_path)
+                    self._targeted_ready.set()
                 changed.set()
+                watcher_had_error = True
+                watcher_retry_at = asyncio.get_running_loop().time() + watcher_backoff
+                watcher_backoff = min(watcher_backoff * 2.0, self._watcher_backoff_max)
 
         last_scan = asyncio.get_running_loop().time()
         try:
             while not self.stop.is_set():
+                now = asyncio.get_running_loop().time()
                 selected = await asyncio.to_thread(current_roots)
                 if selected != roots:
                     if watcher:
@@ -1157,8 +1172,17 @@ class Collector:
                         with suppress(asyncio.CancelledError):
                             await watcher
                     roots = selected
+                    watcher_backoff = self._watcher_backoff_base
+                    watcher_retry_at = 0.0
+                    watcher_had_error = False
                     watcher = asyncio.create_task(watch(roots)) if roots else None
                     changed.set()
+                elif roots and (watcher is None or watcher.done()) and not self.stop.is_set():
+                    if now >= watcher_retry_at:
+                        watcher = asyncio.create_task(watch(roots))
+                        changed.set()
+                        if self.targeted_scheduling:
+                            self._targeted_ready.set()
                 if self.targeted_scheduling and self._targeted_ready.is_set():
                     self._targeted_ready.clear()
                     async with self._scan_lock:
@@ -1171,8 +1195,12 @@ class Collector:
                     changed.clear()
                     await self._scan()
                     last_scan = asyncio.get_running_loop().time()
+                now = asyncio.get_running_loop().time()
+                wait_s = 1.0
+                if roots and (watcher is None or watcher.done()) and watcher_retry_at > now:
+                    wait_s = min(wait_s, max(0.02, watcher_retry_at - now))
                 try:
-                    await asyncio.wait_for(self.stop.wait(), timeout=1)
+                    await asyncio.wait_for(self.stop.wait(), timeout=wait_s)
                 except TimeoutError:
                     pass
         finally:
