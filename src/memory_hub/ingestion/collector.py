@@ -929,6 +929,8 @@ class Collector:
                     self.store.db.execute("ROLLBACK TO SAVEPOINT p6_file")
                     self.store.db.execute("RELEASE SAVEPOINT p6_file")
                     self.store.database.truncate_pending_fts(pending_mark)
+                    self.store.database._local_device_registered = False
+                    self.store.topics._matcher_cache.clear()
                     self.store.clear_tx_cache()
                     failed_diags.append((item["source"], item["path"], exc))
         for source, path, exc in failed_diags:
