@@ -47,7 +47,8 @@ MAX_INFRA_LINES = 650
 
 _WS_RE = re.compile(r"\s+")
 _ES_IMPORT_RE = re.compile(
-    r"""(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]"""
+    r"""(?:import|export)\s+(?:type\s+)?[^;'"\n]*?\s+from\s+['"]([^'"]+)['"]"""
+    r"""|import\s+['"]([^'"]+)['"]"""
     r"""|import\s*\(\s*['"]([^'"]+)['"]\s*\)""",
     re.MULTILINE,
 )
@@ -733,8 +734,8 @@ def analyze_static_graph(
         if rel.endswith((".css", ".scss")):
             specs.extend(_CSS_IMPORT_RE.findall(text))
         else:
-            for m1, m2 in _ES_IMPORT_RE.findall(text):
-                specs.append(m1 or m2)
+            for m1, m2, m3 in _ES_IMPORT_RE.findall(text):
+                specs.append(m1 or m2 or m3)
             specs.extend(_CSS_IMPORT_RE.findall(text))
         for spec in specs:
             resolved = _resolve_es_target(repo_root, rel, spec)

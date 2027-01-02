@@ -109,7 +109,8 @@ def test_static_graph_detects_cycles_and_unreferenced_defs(tmp_path):
                 "def loop_back():\n"
                 "    return caller()\n"
             ),
-            "frontend/src/main.tsx": "import './used';\n",
+            "frontend/src/main.tsx": "import './style.css';\nimport {u} from './used';\nconsole.log(u);\n",
+            "frontend/src/style.css": "body { margin: 0; }\n",
             "frontend/src/used.ts": "export const u = 1;\n",
             "frontend/src/preview.tsx": "export const p = 2;\n",
         },
@@ -123,6 +124,7 @@ def test_static_graph_detects_cycles_and_unreferenced_defs(tmp_path):
     ]
     fe_files = [
         "frontend/src/main.tsx",
+        "frontend/src/style.css",
         "frontend/src/used.ts",
         "frontend/src/preview.tsx",
     ]
