@@ -127,9 +127,7 @@ def create_app(config, *, delivery=None):
                 list(config.sources),
                 discovery=discovery,
                 scout=scout,
-                targeted_scheduling=config.targeted_scheduling,
                 registry=agent_registry,
-                use_adapter_registry=config.use_adapter_registry,
             )
             sync = SyncRuntime()
             runtime = Runtime(

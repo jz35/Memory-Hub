@@ -60,31 +60,36 @@ def test_rollback_drills_for_scheduler_handoff_and_v22_db(tmp_path, monkeypatch)
         encoding="utf-8",
     )
 
-    # 1. targeted_scheduling=False and use_adapter_registry=False restore legacy scan_once cleanly.
+    # 1. Retired transition flags are ignored on load and omitted when re-saved.
     cfg = HubConfig.initialize(tmp_path / "cfg")
-    assert cfg.targeted_scheduling is True
-    assert cfg.use_adapter_registry is True
-    assert cfg.structured_handoff_enabled is True
-    cfg.targeted_scheduling = False
-    cfg.use_adapter_registry = False
-    cfg.save()
+    cfg_path = cfg.data_dir / "config.json"
+    raw_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    raw_cfg["targeted_scheduling"] = False
+    raw_cfg["use_adapter_registry"] = False
+    raw_cfg["structured_handoff_enabled"] = False
+    cfg_path.write_text(json.dumps(raw_cfg), encoding="utf-8")
     loaded = HubConfig.load(cfg.data_dir)
-    assert loaded.targeted_scheduling is False
-    assert loaded.use_adapter_registry is False
+    assert loaded.deprecated_settings == {
+        "structured_handoff_enabled": False,
+        "targeted_scheduling": False,
+        "use_adapter_registry": False,
+    }
+    loaded.save()
+    saved_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert "targeted_scheduling" not in saved_cfg
+    assert "use_adapter_registry" not in saved_cfg
+    assert "structured_handoff_enabled" not in saved_cfg
 
     with closing(HubStore(tmp_path / "legacy.sqlite3")) as store:
         pid = store.create_project("Alpha", [str(repo)])
-        col = Collector(store, [Source("codex", str(logs))], targeted_scheduling=False, use_adapter_registry=False)
+        col = Collector(store, [Source("codex", str(logs))])
         col.scan_once()
         assert store.search_context(pid, "rollbackunique")["items"]
 
-        # 2. create_handoff auto-materializes structured v1; disabling restores legacy G3 fallback.
+        # 2. create_handoff and read path always serve structured v1 cleanly (legacy rows synthesize).
         hid = store.create_handoff(pid, "Legacy H", "Legacy summary", ["step"], ["a.py"], "claude")["id"]
         default_res = build_structured_handoff_use_case(store).execute(hid, pid)
         assert default_res["format"] == "structured_v1"
-        res = build_structured_handoff_use_case(store, enabled=False).execute(hid, pid)
-        assert res["experimental_disabled"] is True
-        assert res["fallback"] == "legacy_g3"
         assert store.get_handoff(hid, project_id=pid)["summary"] == "Legacy summary"
 
     # 3. Schema v22 -> v23 upgrade creates backup and preserves existing data.
@@ -125,7 +130,7 @@ def test_fast_perf_regression_guard_1000_msgs_and_zero_scan_append(tmp_path):
 
     with closing(HubStore(tmp_path / "perf.sqlite3")) as store:
         pid = store.create_project("Perf", [str(repo)])
-        col = _Observed(store, [Source("codex", str(logs))], targeted_scheduling=True)
+        col = _Observed(store, [Source("codex", str(logs))])
         t0 = time.perf_counter()
         col.scan_once()
         cold_s = time.perf_counter() - t0

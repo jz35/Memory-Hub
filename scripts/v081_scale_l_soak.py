@@ -309,7 +309,7 @@ def main() -> int:
                 Source("codex", str(src_dir), alpha_pid if pk == "alpha" else beta_pid)
                 for pk, src_dir, _repo in source_specs
             ]
-            col = _ObservedCollector(store, sources, targeted_scheduling=True, use_adapter_registry=True)
+            col = _ObservedCollector(store, sources)
 
             # 1. Cold import (loop until all 512KB batches finish)
             rss_before_import = proc.memory_info().rss / (1024 * 1024)
@@ -361,8 +361,6 @@ def main() -> int:
                     "messages_generated": written,
                     "idle_seconds": args.idle_seconds,
                     "append_probes": args.append_probes,
-                    "targeted_scheduling": True,
-                    "use_adapter_registry": True,
                 },
                 "corpus_gen_seconds": gen_s,
                 "cold_import": {

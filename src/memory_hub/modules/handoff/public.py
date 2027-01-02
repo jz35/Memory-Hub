@@ -24,16 +24,10 @@ from .infrastructure.sqlite_handoff_port import SqliteHandoffPort, probe_project
 def build_structured_handoff_use_case(
     store,
     *,
-    enabled: bool = True,
-    experimental_enabled: bool | None = None,
     workspace_probe=None,
 ) -> GetStructuredHandoffUseCase:
     """Assemble GetStructuredHandoffUseCase backed by HubStore SQLite persistence."""
-    return GetStructuredHandoffUseCase(
-        SqliteHandoffPort(store, workspace_probe=workspace_probe),
-        enabled=enabled,
-        experimental_enabled=experimental_enabled,
-    )
+    return GetStructuredHandoffUseCase(SqliteHandoffPort(store, workspace_probe=workspace_probe))
 
 
 def build_batch_evidence_use_case(store) -> BatchQueryEvidenceUseCase:

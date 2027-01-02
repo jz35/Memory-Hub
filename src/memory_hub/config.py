@@ -1,11 +1,20 @@
 from dataclasses import dataclass, field, asdict
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
 
 from .models import Source
 from .collaboration_models import RAW_LIMIT
+
+log = logging.getLogger(__name__)
+RETIRED_CONFIG_KEYS = frozenset({
+    "targeted_scheduling",
+    "use_adapter_registry",
+    "structured_handoff_enabled",
+    "structured_handoff_experimental",
+})
 
 
 def _collaboration_defaults(settings):
@@ -52,18 +61,7 @@ class HubConfig:
     hook_mode: str = 'auto'
     hook_overview_tokens: int = 500
     hook_prompt_tokens: int = 800
-    targeted_scheduling: bool = True
-    structured_handoff_enabled: bool = True
-    use_adapter_registry: bool = True
-
-    @property
-    def structured_handoff_experimental(self) -> bool:
-        """Backward-compatible alias for structured_handoff_enabled."""
-        return self.structured_handoff_enabled
-
-    @structured_handoff_experimental.setter
-    def structured_handoff_experimental(self, value: bool) -> None:
-        self.structured_handoff_enabled = bool(value)
+    deprecated_settings: dict[str, object] = field(default_factory=dict, repr=False)
 
     @property
     def device_id(self):
@@ -120,6 +118,12 @@ class HubConfig:
         ui_theme = settings.get('ui_theme')
         raw_hook_mode = settings.get('hook_mode', 'auto')
         hook_mode = raw_hook_mode if raw_hook_mode in HOOK_MODES else 'auto'
+        deprecated = {k: settings[k] for k in sorted(RETIRED_CONFIG_KEYS) if k in settings}
+        if deprecated:
+            log.warning(
+                "Retired config keys ignored during migration (unified v0.8.2 production paths active): %s",
+                ", ".join(deprecated),
+            )
         return cls(
             root,
             port,
@@ -137,17 +141,7 @@ class HubConfig:
             hook_mode=hook_mode,
             hook_overview_tokens=_hook_tokens(settings.get("hook_overview_tokens"), "hook_overview_tokens", 500, 150, 2000),
             hook_prompt_tokens=_hook_tokens(settings.get("hook_prompt_tokens"), "hook_prompt_tokens", 800, 150, 4000),
-            targeted_scheduling=settings.get("targeted_scheduling", True) is not False,
-            structured_handoff_enabled=(
-                settings["structured_handoff_enabled"] is not False
-                if "structured_handoff_enabled" in settings
-                else (
-                    settings["structured_handoff_experimental"] is True
-                    if "structured_handoff_experimental" in settings
-                    else True
-                )
-            ),
-            use_adapter_registry=settings.get("use_adapter_registry", True) is not False,
+            deprecated_settings=deprecated,
         )
 
     def public(self):
@@ -167,9 +161,6 @@ class HubConfig:
             "hook_mode": self.hook_mode,
             "hook_overview_tokens": self.hook_overview_tokens,
             "hook_prompt_tokens": self.hook_prompt_tokens,
-            "targeted_scheduling": self.targeted_scheduling,
-            "structured_handoff_enabled": self.structured_handoff_enabled,
-            "use_adapter_registry": self.use_adapter_registry,
         }
 
     def save(self):

@@ -120,6 +120,8 @@ class BaseCaptureAdapter:
     compatible_cursor_versions: tuple[int, ...] = (1,)
     quarantine_on_rewrite: bool = False
     tracks_malformed_counts: bool = False
+    route_oversized_to_malformed: bool = False
+    requires_cwd_for_shared_root: bool = True
 
     def __init__(self, record_limit: int = DEFAULT_RECORD_LIMIT) -> None:
         self.record_limit = record_limit

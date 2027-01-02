@@ -312,6 +312,7 @@ class CursorCaptureAdapter(BaseCaptureAdapter):
     )
     cursor_version = CURSOR_PARSER_VERSION
     compatible_cursor_versions = (1, CURSOR_PARSER_VERSION)
+    requires_cwd_for_shared_root = False
 
     def is_snapshot_path(self, path: Path) -> bool:
         return path.suffix == ".txt"

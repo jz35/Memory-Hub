@@ -91,12 +91,14 @@ def test_aggregate_results_computes_paired_outcomes_and_loss():
     assert agg["safety_gate"]["recommendation"] == "keep_g3_default_g4_experimental"
 
 
-def test_rollback_switch_preserves_legacy_g3(tmp_path):
+def test_legacy_handoff_synthesizes_structured_v1(tmp_path):
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("p", [])
         hid = store.create_handoff(pid, "Title", "Legacy body", ["step"], ["a.py"], "claude")["id"]
-        uc = build_structured_handoff_use_case(store, experimental_enabled=False)
+        store.db.execute("DELETE FROM structured_handoffs WHERE handoff_id=?", (hid,))
+        store.db.commit()
+        uc = build_structured_handoff_use_case(store)
         res = uc.execute(hid, pid, max_chars=2400)
-        assert res["experimental_disabled"] is True
-        assert res["fallback"] == "legacy_g3"
-        assert res["handoff"]["summary"] == "Legacy body"
+        assert res["format"] == "structured_v1"
+        assert res["synthesized_from_legacy"] is True
+        assert "Legacy body" in res["rendered_text"]

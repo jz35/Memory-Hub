@@ -268,12 +268,11 @@ def routes(slot, config, sessions, action):
                 data = runtime.store.get_handoff(
                     params['handoff_id'], max_chars=None, project_id=project_id,
                 )
-                if runtime.config.structured_handoff_enabled:
-                    from ..modules.handoff.public import build_structured_handoff_use_case
+                from ..modules.handoff.public import build_structured_handoff_use_case
 
-                    data['structured'] = build_structured_handoff_use_case(
-                        runtime.store, enabled=True
-                    ).execute(params['handoff_id'], project_id, max_chars=12000, supports_mcp=True)
+                data['structured'] = build_structured_handoff_use_case(runtime.store).execute(
+                    params['handoff_id'], project_id, max_chars=12000, supports_mcp=True
+                )
                 return JSONResponse(data)
             return JSONResponse(runtime.store.list_handoffs(
                 project_id, params.get('status') or None, cursor=params.get('cursor'),

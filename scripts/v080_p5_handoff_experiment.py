@@ -245,7 +245,6 @@ def _pack_group_context(
             )
         uc = build_structured_handoff_use_case(
             store,
-            experimental_enabled=True,
             workspace_probe=lambda _p, _t: {
                 "git_head": fp["git_head"],
                 "workspace_digest": fp["workspace_digest"],

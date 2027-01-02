@@ -7,21 +7,10 @@ from .ports import HandoffStorePort
 
 
 class GetStructuredHandoffUseCase:
-    """Retrieve a structured handoff with drift revalidation and legacy G3 rollback fallback."""
+    """Retrieve a structured handoff with drift revalidation and legacy synthesis."""
 
-    def __init__(
-        self,
-        port: HandoffStorePort,
-        *,
-        enabled: bool = True,
-        experimental_enabled: bool | None = None,
-    ) -> None:
+    def __init__(self, port: HandoffStorePort) -> None:
         self.port = port
-        self.enabled = enabled if experimental_enabled is None else bool(experimental_enabled)
-
-    @property
-    def experimental_enabled(self) -> bool:
-        return self.enabled
 
     def execute(
         self,
@@ -36,12 +25,6 @@ class GetStructuredHandoffUseCase:
         if type(max_chars) is not int or not (256 <= max_chars <= 12000):
             raise ValueError("max_chars must be an integer between 256 and 12000")
         self.port.require_enabled_project(project_id)
-        if not self.enabled:
-            return {
-                "experimental_disabled": True,
-                "fallback": "legacy_g3",
-                "handoff": self.port.get_legacy_handoff(handoff_id, project_id, max_chars=max_chars),
-            }
         synthesized = False
         handoff = self.port.load_structured_handoff(handoff_id, project_id)
         if handoff is None:

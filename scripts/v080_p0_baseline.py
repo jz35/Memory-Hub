@@ -218,7 +218,7 @@ def run_ingestion_baseline(
             key: hub.create_project(key, [path]) for key, path in manifest["projects"].items()
         }
         sources = [Source(item["tool"], item["path"]) for item in manifest["sources"]]
-        collector = ObservedCollector(hub, sources, targeted_scheduling=targeted)
+        collector = ObservedCollector(hub, sources)
 
         # 1. Cold import
         t0 = time.perf_counter()
