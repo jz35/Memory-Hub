@@ -1,0 +1,1179 @@
+{
+  "schema": "v0.8.2-production-loc-manifest/v1",
+  "rules": {
+    "backend_glob": "src/memory_hub/**/*.py",
+    "frontend_glob": "frontend/src/**/*.{ts,js,tsx,jsx,vue,css,scss}",
+    "frontend_exclusions": [
+      "*.test.*",
+      "*.spec.*",
+      "*/__tests__/*",
+      "frontend/tests/**"
+    ],
+    "line_count_method": "len(text.splitlines()) on UTF-8 decoded Git-tracked files"
+  },
+  "baseline_reference": {
+    "backend_loc": 26176,
+    "frontend_loc": 6450,
+    "total_loc": 32626,
+    "target_max_loc": 16313
+  },
+  "totals": {
+    "backend_files": 151,
+    "backend_loc": 26176,
+    "frontend_files": 42,
+    "frontend_loc": 6450,
+    "total_files": 193,
+    "total_loc": 32626,
+    "delta_vs_baseline": 0,
+    "remaining_to_target": 16313
+  },
+  "backend_by_module": {
+    "storage": 5563,
+    "integrations": 5505,
+    "modules": 4491,
+    "ingestion": 3388,
+    "api": 2192,
+    "sync": 1528,
+    "desktop": 1292,
+    "retrieval": 925,
+    "root": 649,
+    "sync_server": 643
+  },
+  "backend_file_counts_by_module": {
+    "storage": 21,
+    "integrations": 29,
+    "modules": 41,
+    "ingestion": 12,
+    "api": 11,
+    "sync": 8,
+    "desktop": 10,
+    "retrieval": 6,
+    "root": 8,
+    "sync_server": 5
+  },
+  "excluded_test_files": [
+    "frontend/tests/capabilities.test.mjs",
+    "frontend/tests/collaboration.test.mjs",
+    "frontend/tests/readerGroups.test.mjs"
+  ],
+  "backend": [
+    {
+      "path": "src/memory_hub/__init__.py",
+      "module": "root",
+      "lines": 3,
+      "sha256": "37c41a4d06e304a327eea6a919c0fe1839e3184c24790017f2fd2fe655c42d9c"
+    },
+    {
+      "path": "src/memory_hub/__main__.py",
+      "module": "root",
+      "lines": 3,
+      "sha256": "482b8693e2fe6dbd732e3d7961e03827d3efa187bad11d29da188be580ebbeea"
+    },
+    {
+      "path": "src/memory_hub/api/__init__.py",
+      "module": "api",
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/memory_hub/api/admin.py",
+      "module": "api",
+      "lines": 334,
+      "sha256": "f0aadd7a876cfc81c794c9aeacc5d5c19ce64dc35eea6a8db68cb1e47671fccf"
+    },
+    {
+      "path": "src/memory_hub/api/app.py",
+      "module": "api",
+      "lines": 225,
+      "sha256": "aab52caeee158ec6895bdd14088295ac4cc27aa2f60572b24465888b978623f9"
+    },
+    {
+      "path": "src/memory_hub/api/auth.py",
+      "module": "api",
+      "lines": 97,
+      "sha256": "c8f2d522cfcfa5a6fab96770604459e6099f6c903c580a3663bd9192a286764c"
+    },
+    {
+      "path": "src/memory_hub/api/collaboration.py",
+      "module": "api",
+      "lines": 94,
+      "sha256": "ddd5a3514a1fe4bd5f7c37f7a1001c2884fe1a8828b16e3dbeb5846391761421"
+    },
+    {
+      "path": "src/memory_hub/api/collaboration_mcp.py",
+      "module": "api",
+      "lines": 223,
+      "sha256": "4e73ac15575eb111b0da19129018f6faff89b13aaafd465fc2c62a1bc90a68ae"
+    },
+    {
+      "path": "src/memory_hub/api/collaboration_web.py",
+      "module": "api",
+      "lines": 285,
+      "sha256": "361e7785ef97d330b4c6e0671ff6a3ce57a27ed7d08271903a6b20e04f518572"
+    },
+    {
+      "path": "src/memory_hub/api/hooks.py",
+      "module": "api",
+      "lines": 83,
+      "sha256": "2223f4021c1c471d3863f3e7e3737eb670f1bd00c510d149289d8802bc0e4500"
+    },
+    {
+      "path": "src/memory_hub/api/mcp.py",
+      "module": "api",
+      "lines": 361,
+      "sha256": "1ed730db8325d414faeb0f1966038844d3f5a9670872821223cb2c6cdcdf3e18"
+    },
+    {
+      "path": "src/memory_hub/api/read.py",
+      "module": "api",
+      "lines": 16,
+      "sha256": "e9930344adf4550828996037edc84081bf68d842040515377e9182ba90236b2f"
+    },
+    {
+      "path": "src/memory_hub/api/web.py",
+      "module": "api",
+      "lines": 474,
+      "sha256": "63d4f3c2011f52c8e51263e0c240a78f208cb151a2ed72c1d76f171e4dd63598"
+    },
+    {
+      "path": "src/memory_hub/cli.py",
+      "module": "root",
+      "lines": 155,
+      "sha256": "8db3229651cc732d8b253ceab37c8828c4c97fdfd3ba5deea12fcf5fea88efed"
+    },
+    {
+      "path": "src/memory_hub/collaboration_models.py",
+      "module": "root",
+      "lines": 141,
+      "sha256": "076edb319d562541a3390587ab8ee5901f7870ab3e11b5720d7e96e26ad68c65"
+    },
+    {
+      "path": "src/memory_hub/common.py",
+      "module": "root",
+      "lines": 28,
+      "sha256": "574219699522199b91609ed27ad48bcbb1c9cd1964545fabe2e9eeb3d1fba1c4"
+    },
+    {
+      "path": "src/memory_hub/config.py",
+      "module": "root",
+      "lines": 205,
+      "sha256": "44da155d0ea63bcda0b3b83ced2879e4fa5dfa523578ea6ced2b970bf3ed2d7a"
+    },
+    {
+      "path": "src/memory_hub/desktop/__init__.py",
+      "module": "desktop",
+      "lines": 3,
+      "sha256": "7e64d212ddb97d9234a18135e60db18f6db8af9241f4fbe370452ce75df4c498"
+    },
+    {
+      "path": "src/memory_hub/desktop/__main__.py",
+      "module": "desktop",
+      "lines": 3,
+      "sha256": "5cb26d1fa030bdeff482d5f4280a7913ac02908a5cd6808264a7f194c9989004"
+    },
+    {
+      "path": "src/memory_hub/desktop/app.py",
+      "module": "desktop",
+      "lines": 408,
+      "sha256": "93ac2d53adedd7169ed4be25757dbfd5ca1a3556e4d0c6de65a3aa13d157519b"
+    },
+    {
+      "path": "src/memory_hub/desktop/check.py",
+      "module": "desktop",
+      "lines": 128,
+      "sha256": "52b0c85b8db657e36693d5da8b2446f9ce310823dcbc2a1cc8f812d7370705a8"
+    },
+    {
+      "path": "src/memory_hub/desktop/collaboration_helper.py",
+      "module": "desktop",
+      "lines": 47,
+      "sha256": "0056c4bd59c363c349506736596a01b9ba1af0e5ae039afb66930939ecd8d8e1"
+    },
+    {
+      "path": "src/memory_hub/desktop/folders.py",
+      "module": "desktop",
+      "lines": 98,
+      "sha256": "48d4f666613de5ff5f363e2696b8150dd08cbdd60678bdec34908cf0c83cc02e"
+    },
+    {
+      "path": "src/memory_hub/desktop/instance.py",
+      "module": "desktop",
+      "lines": 95,
+      "sha256": "95d5b9586401e5a1cd9a625a8dc94b16e9420706df0d9a6131d4d394e31402b0"
+    },
+    {
+      "path": "src/memory_hub/desktop/platforms/__init__.py",
+      "module": "desktop",
+      "lines": 110,
+      "sha256": "a6288f7175d8c251e5a79383efd4e9fd8f112e72b899dd8c8703436e05528413"
+    },
+    {
+      "path": "src/memory_hub/desktop/platforms/macos.py",
+      "module": "desktop",
+      "lines": 155,
+      "sha256": "0a86bd9c2d277522ddcf0dae20fcbbf18856512d6112c621e1a1ab78fb0e867b"
+    },
+    {
+      "path": "src/memory_hub/desktop/service.py",
+      "module": "desktop",
+      "lines": 245,
+      "sha256": "2a2aee67e847190d825bd8def0990536ed6a49049126a41085345d7bf1b1bfa1"
+    },
+    {
+      "path": "src/memory_hub/ingestion/__init__.py",
+      "module": "ingestion",
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/memory_hub/ingestion/adapters.py",
+      "module": "ingestion",
+      "lines": 303,
+      "sha256": "9998b1e305ba41138dfea78cff9c5b08f9fb0362aa8bd239f29161d57da5d5ad"
+    },
+    {
+      "path": "src/memory_hub/ingestion/autoproject.py",
+      "module": "ingestion",
+      "lines": 228,
+      "sha256": "f7b7c5eb40d474e1e168a0ff5b9e17ded85fead5e1fbd550f98f80afc2b75ab3"
+    },
+    {
+      "path": "src/memory_hub/ingestion/codex_archive.py",
+      "module": "ingestion",
+      "lines": 161,
+      "sha256": "fc2fdfe52f45723a6f4489c84700a5a2a3266d5a709579a2035df525c319da48"
+    },
+    {
+      "path": "src/memory_hub/ingestion/collector.py",
+      "module": "ingestion",
+      "lines": 1171,
+      "sha256": "fccc1ab369254d27d01065a723e50681952108275a21ce7050e784e0bfcdef82"
+    },
+    {
+      "path": "src/memory_hub/ingestion/custom_sources.py",
+      "module": "ingestion",
+      "lines": 266,
+      "sha256": "3e0d4b3f88be8b7c7223f2ceaa82596c9f336c722501ad53e35ff7e096e6c4fd"
+    },
+    {
+      "path": "src/memory_hub/ingestion/discovery.py",
+      "module": "ingestion",
+      "lines": 424,
+      "sha256": "e74dc151195743f6adc1f0c22cf202b6dfef6331ff95988e0aff5de47d047099"
+    },
+    {
+      "path": "src/memory_hub/ingestion/oversized_records.py",
+      "module": "ingestion",
+      "lines": 166,
+      "sha256": "bd5d82716039e1e8441c40c5d4e8411d9749b59bb174dfe4bf194cb25c85afa0"
+    },
+    {
+      "path": "src/memory_hub/ingestion/project_onboarding.py",
+      "module": "ingestion",
+      "lines": 193,
+      "sha256": "f223b95199b87ada67b81bc409044b87b9f890280ea3dca15c907bc91eacb620"
+    },
+    {
+      "path": "src/memory_hub/ingestion/source_preview.py",
+      "module": "ingestion",
+      "lines": 172,
+      "sha256": "3ce8f157923641ba756073457f166e131834a913521a71619ed8e4f1df76a4d1"
+    },
+    {
+      "path": "src/memory_hub/ingestion/targeted_scheduler.py",
+      "module": "ingestion",
+      "lines": 241,
+      "sha256": "a255117d5634f3093364e005e75957ffc9282270d627bba5e2e3326a6aab22e2"
+    },
+    {
+      "path": "src/memory_hub/ingestion/task_sessions.py",
+      "module": "ingestion",
+      "lines": 63,
+      "sha256": "df5afbd066625bdf2f26a3d6364f7560c657bac61c823919db32b16db12fc018"
+    },
+    {
+      "path": "src/memory_hub/integrations/__init__.py",
+      "module": "integrations",
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/memory_hub/integrations/agent_runner.py",
+      "module": "integrations",
+      "lines": 300,
+      "sha256": "6009ef9f7369fd3d5560a1a9484d43d7190bba552dcb68f5e27101b9901ae2d9"
+    },
+    {
+      "path": "src/memory_hub/integrations/agent_worker.py",
+      "module": "integrations",
+      "lines": 126,
+      "sha256": "0f24fc9e0cde46fe6e127800fd86d0322745bfa1b41a25e2dbb4395dcea3f90b"
+    },
+    {
+      "path": "src/memory_hub/integrations/automatic_review.py",
+      "module": "integrations",
+      "lines": 215,
+      "sha256": "41cfb0a7485ef599932b76687e9fbfc6e3aa0c2f45b0fc6e68cabbd7c4072abf"
+    },
+    {
+      "path": "src/memory_hub/integrations/clients.py",
+      "module": "integrations",
+      "lines": 579,
+      "sha256": "3c2a5c3098c903c76de3d9286c647f77e01d618640b6da9c0a7e3f1ecb301b8a"
+    },
+    {
+      "path": "src/memory_hub/integrations/collaboration_loop.py",
+      "module": "integrations",
+      "lines": 373,
+      "sha256": "043916501428731b5f3a0eed1b6569ee877e5d748a0b9a3b09fdc924eec69b13"
+    },
+    {
+      "path": "src/memory_hub/integrations/collaboration_policy.py",
+      "module": "integrations",
+      "lines": 278,
+      "sha256": "f76ef59ffbcbb734277be9fb92b58fd3c52b899db2ee01db56be3470e93be524"
+    },
+    {
+      "path": "src/memory_hub/integrations/collaboration_worker.py",
+      "module": "integrations",
+      "lines": 389,
+      "sha256": "214759b5f001995fe728122d087b51ff83e24cfed3e1801b855e450b1d86e0ad"
+    },
+    {
+      "path": "src/memory_hub/integrations/delivery/__init__.py",
+      "module": "integrations",
+      "lines": 1,
+      "sha256": "611f6752c215f41680cdbe23d587b91090b19f8bb22bd0a9385aec77cb075c63"
+    },
+    {
+      "path": "src/memory_hub/integrations/delivery/base.py",
+      "module": "integrations",
+      "lines": 7,
+      "sha256": "0bd1102f743552f45fa9e66e0e2727d200052f0b21d3095d7f2e596d7e92480a"
+    },
+    {
+      "path": "src/memory_hub/integrations/delivery/codex_desktop.py",
+      "module": "integrations",
+      "lines": 50,
+      "sha256": "ebe956d0f17688e047b8931ce5ef2bcfc7360ea0aa3fb032603a8a7d26f4254e"
+    },
+    {
+      "path": "src/memory_hub/integrations/hooks.py",
+      "module": "integrations",
+      "lines": 588,
+      "sha256": "1ca1fc3328673ea48ee7e26953c25c8819cf6d8940808fa9286c7ef41de59973"
+    },
+    {
+      "path": "src/memory_hub/integrations/notifications.py",
+      "module": "integrations",
+      "lines": 134,
+      "sha256": "5fe4730cd6fce3033127582835f47ee9f900c79e693cd0233ea9138eff5008eb"
+    },
+    {
+      "path": "src/memory_hub/integrations/process_control.py",
+      "module": "integrations",
+      "lines": 122,
+      "sha256": "4ab44b2d4d4ca19fc03df081a403db8d6ea4773f0fd24f8fb0fa0d796080415f"
+    },
+    {
+      "path": "src/memory_hub/integrations/review_evidence.py",
+      "module": "integrations",
+      "lines": 147,
+      "sha256": "5ad87a64e6d0ef367563a1e9d22475867e68d906c3c016d508a6e2c5d85cd5a3"
+    },
+    {
+      "path": "src/memory_hub/integrations/review_queue.py",
+      "module": "integrations",
+      "lines": 238,
+      "sha256": "28a94c6fade9b10142c06795a684fd7a790898f595aa4e29dba570f9f4d67e69"
+    },
+    {
+      "path": "src/memory_hub/integrations/runner_tools.py",
+      "module": "integrations",
+      "lines": 241,
+      "sha256": "e3085559e3d1d8d9890d4abd3cc89eb15e80ee75895a80aa38f6ae1958ea7e6f"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/__init__.py",
+      "module": "integrations",
+      "lines": 1,
+      "sha256": "1c2ba522ecd426d55aeda1e258b7c61aa0c4de1293b06d2eb4c5c21d2e3474d4"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/adapter_probe.py",
+      "module": "integrations",
+      "lines": 34,
+      "sha256": "3817f9d2358dd56817431a86f3c9151748b278194243605114d5882720854277"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/claude.py",
+      "module": "integrations",
+      "lines": 200,
+      "sha256": "d38709f4bc07eab6882986dd0450eb4a4ee51008d2eb642a3e9cbc8539d392a5"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/claude_events.py",
+      "module": "integrations",
+      "lines": 197,
+      "sha256": "b6541c088be9deb1c16f26a4902cab362d060aa10d49db1aa5b9583b66a6581c"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/generic_api.py",
+      "module": "integrations",
+      "lines": 44,
+      "sha256": "542756df3cfa68a04e33d60513e7746c52555780810643b64787b83271dbaa8c"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/generic_cli.py",
+      "module": "integrations",
+      "lines": 38,
+      "sha256": "32ab44749fcd0a8e31821258924fe35e84651ada961e50a7451e0949b0b99826"
+    },
+    {
+      "path": "src/memory_hub/integrations/runners/proposal.py",
+      "module": "integrations",
+      "lines": 154,
+      "sha256": "7d8898613f44c479ce1eae209550ceaf080556b812e5bc26b0b3ac911f8c85af"
+    },
+    {
+      "path": "src/memory_hub/integrations/task_context.py",
+      "module": "integrations",
+      "lines": 170,
+      "sha256": "9e147f176258c63dd58653caa1e71652ddaeb6ebd85a551c159b630977e143b9"
+    },
+    {
+      "path": "src/memory_hub/integrations/task_workspace.py",
+      "module": "integrations",
+      "lines": 441,
+      "sha256": "ef81228aa1c61e0594aff5487df22ff597bb3c984508640367669965b163fb59"
+    },
+    {
+      "path": "src/memory_hub/integrations/worker_runner.py",
+      "module": "integrations",
+      "lines": 56,
+      "sha256": "185fdd32303e30fc5b1aa9f57918880ce78d7eabe023dabd91eccbe14ee5d339"
+    },
+    {
+      "path": "src/memory_hub/integrations/workspace_integration.py",
+      "module": "integrations",
+      "lines": 294,
+      "sha256": "28e519f484ccdafc495fb61d15b02f6ef1e04862a5fa3d716d6aea7f393aa538"
+    },
+    {
+      "path": "src/memory_hub/integrations/workspace_recovery.py",
+      "module": "integrations",
+      "lines": 88,
+      "sha256": "7c2d987f20dc343ccbdfa1d6c14ec6f11c256dad7ac129d439802b91d88119d5"
+    },
+    {
+      "path": "src/memory_hub/models.py",
+      "module": "root",
+      "lines": 43,
+      "sha256": "adef7c76eae830e629144fe6241577aee528639f9b79d3f9d39ce8a79d2e5680"
+    },
+    {
+      "path": "src/memory_hub/modules/__init__.py",
+      "module": "modules",
+      "lines": 11,
+      "sha256": "ff1e90fcaafb5d28c0f1144df62e16d8121e0121b068fee8e7cf45eb1130a841"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "126ca5bd176861212f37af3a9e4160740089e0148d3d764707efe03a8f32176c"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/application/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "f1ffc04a1d6b1455c7a46769cf90ab874b62e239fe9d6b457120a9076be49d55"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/application/capability_matrix.py",
+      "module": "modules",
+      "lines": 138,
+      "sha256": "5651d6f25a077628087c1e3488015f83c8ed496d7dbac104b9027750c6d9c9d9"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/application/parity.py",
+      "module": "modules",
+      "lines": 48,
+      "sha256": "7fc2731b3476db3f8569ecf10b6fccae82ceed393c13cc2e28e5bbb5676c0d09"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/application/ports.py",
+      "module": "modules",
+      "lines": 62,
+      "sha256": "febe2e2c642acafd4e63e0e3aef1ec5e45abe50619c23608afd7c863df2d7700"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/application/registry.py",
+      "module": "modules",
+      "lines": 160,
+      "sha256": "e9895e868ff98c28d021a832acbce295b8c2182cf660484b87b963bdcaf67744"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/domain/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "85a95927021964a91516a981f0741ea4f764f733882ba3aefb4485fef425864e"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/domain/capabilities.py",
+      "module": "modules",
+      "lines": 99,
+      "sha256": "0ebbc57ab7ba0b3358503b6debff43598c05662f909b3ce5f374832a5719cee6"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/domain/contracts.py",
+      "module": "modules",
+      "lines": 145,
+      "sha256": "f6313be92b4de14687d093d5d7331e0252648bae2441665b691b8e3fa702ae4b"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/domain/declarative_jsonl.py",
+      "module": "modules",
+      "lines": 253,
+      "sha256": "4ad1bab925d409b49abd906df1433e21f9699bfaa45878c49460fd4e1b7a5505"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "18cd29568299578cd737a26656bb6c9b2bb03c6868a5119e3deea3ab14acc2e6"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/antigravity_adapter.py",
+      "module": "modules",
+      "lines": 433,
+      "sha256": "6e0b02595d0f28ca9e8f9420fd176e5c4ac261e26b8b0e559a5e6f8e6ec15e4e"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/builtin_capture.py",
+      "module": "modules",
+      "lines": 440,
+      "sha256": "71c823b9ef3aa76db86c5d1664b64a8fe235999d94b9b6683a83b9a0bc3b303b"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/capability_adapters.py",
+      "module": "modules",
+      "lines": 98,
+      "sha256": "d5e4b46a80e89b10a8b9dbca4022a70f387d7787d198711dd250b1c90abd28fe"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/custom_spec_adapter.py",
+      "module": "modules",
+      "lines": 117,
+      "sha256": "49dad74d6cf338bfa8f7b18f19bd7e0129b9368105dd1d88aa5fedda14ee81ea"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/declarative_jsonl_adapter.py",
+      "module": "modules",
+      "lines": 208,
+      "sha256": "f030fc6b27d5bb6a4e4a1cf9583868397680e74d4b36439920a59286071bc71f"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/default_registry.py",
+      "module": "modules",
+      "lines": 50,
+      "sha256": "862fdbaebca5c793df9f7456cc0e9bf4720bfe3455f73ae5884b79c2274b6d5d"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/jsonl_reader.py",
+      "module": "modules",
+      "lines": 270,
+      "sha256": "50602b860d429ff4b6cc91fb5a7d79c8d0a086ddc1b9dd01c273fd24a984cf51"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/infrastructure/legacy_compat.py",
+      "module": "modules",
+      "lines": 86,
+      "sha256": "d35428b13f1679550a1855a6df9042480e27d6f221494c89628bd6637eed5442"
+    },
+    {
+      "path": "src/memory_hub/modules/agents/public.py",
+      "module": "modules",
+      "lines": 89,
+      "sha256": "9038e9267e86138c038b89ef6fd56980b71085b87ecd0c5cf44312c4785a7aa7"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "2af631af61e5681e443d373e4470f3bd1810f620916427b10a079323d807d921"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/application/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "8681a7211c513c375c96a40ba9799dac81a546d78217ba6ea2298f0c3099d758"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/application/ports.py",
+      "module": "modules",
+      "lines": 39,
+      "sha256": "81a5e5db12b931801f355d357f39098cea63a969d7bccd9ac363e3605d277284"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/application/review_task.py",
+      "module": "modules",
+      "lines": 81,
+      "sha256": "562e789baa4ee8a5fb1d67a7cc6685c6b221beed799f1a71805cdfd791ab2a1c"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/domain/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "0dfa8e28fa70a6098af4c1839972a00aec7b711fc6f0301e42603398c9aa4db6"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/domain/review.py",
+      "module": "modules",
+      "lines": 176,
+      "sha256": "fc7363e25b6e4ff1329afe640ae44e0f8a3da769c0270862ba05bb2026ec779c"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/infrastructure/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "c02a410029108fdaf13bd5d62f5bbf8ac5b2f866de18dca68289301cdb40328e"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/infrastructure/sqlite_review_port.py",
+      "module": "modules",
+      "lines": 93,
+      "sha256": "6cca773e081ffa82c347a513545c7c8bf58c5557b7e41ab6e8cf83cd0be17370"
+    },
+    {
+      "path": "src/memory_hub/modules/collaboration/public.py",
+      "module": "modules",
+      "lines": 17,
+      "sha256": "b26dcf26e9f9c2e21d3d8cd53ee5cea7117b30bf0c516ef64bf3d048b9bb6e87"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/__init__.py",
+      "module": "modules",
+      "lines": 35,
+      "sha256": "c0c65fce9838f077d961e0dd52435e19a20bf95ed0eec6de0198b38ef4b3fb35"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/application/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "501edd28916d5057837072a8b6c1aa7c4da7c2db8a2b75f0dc312e5bf1d0ef83"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/application/ports.py",
+      "module": "modules",
+      "lines": 30,
+      "sha256": "ce81a1b9d029eabebe99908ed869856f4d60eb595161d12a2b0fe49a317803a9"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/application/use_cases.py",
+      "module": "modules",
+      "lines": 111,
+      "sha256": "527cd51465f373a5e324b517a8d7c5f2d5eebdd5a0160ceb0934848d3d84fda7"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/domain/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "48272aacb2056ba85f490c17b2d179775384b6f97880e13515ecdc4912411ce6"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/domain/models.py",
+      "module": "modules",
+      "lines": 306,
+      "sha256": "e42206b715944fff8451a3173f0346034e52f7edba5df133793bf08eec5d501d"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/domain/packer.py",
+      "module": "modules",
+      "lines": 409,
+      "sha256": "1ba9788f3358e6e7971e0ed9be18765e0d367ec329860b07e3629cfbc6aa5350"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/domain/synthesize.py",
+      "module": "modules",
+      "lines": 135,
+      "sha256": "d40ba71cd74d5abc0de2fc158b42fb49346d194b5232973c7a6353f377491a4b"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/infrastructure/__init__.py",
+      "module": "modules",
+      "lines": 1,
+      "sha256": "e8d7b22b2bb642d21bb054c57aea195e17f22081d7b1a7ddcfc06e33345e9e85"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/infrastructure/sqlite_handoff_port.py",
+      "module": "modules",
+      "lines": 277,
+      "sha256": "16b5f3b67b7c22eb4ae2a62540b4c0277ffc827594c32d00554aba520bf0ed39"
+    },
+    {
+      "path": "src/memory_hub/modules/handoff/public.py",
+      "module": "modules",
+      "lines": 64,
+      "sha256": "1b881db8aacb111fd4abf95304ab643e4ac59c74d03ae034bba8c35199376821"
+    },
+    {
+      "path": "src/memory_hub/retrieval/__init__.py",
+      "module": "retrieval",
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/memory_hub/retrieval/conversations.py",
+      "module": "retrieval",
+      "lines": 159,
+      "sha256": "19d5864bb311e0a0b6d0c3c97a2134e63d62cffa4ec43401057fa6a693cefefb"
+    },
+    {
+      "path": "src/memory_hub/retrieval/labels.py",
+      "module": "retrieval",
+      "lines": 123,
+      "sha256": "dec773a5925ce3ba6087593ddee54a864ab457353c4c0536dd64d7e80b4f586d"
+    },
+    {
+      "path": "src/memory_hub/retrieval/search.py",
+      "module": "retrieval",
+      "lines": 212,
+      "sha256": "d1a900ac98a2953fdf7f5c597e822e38e886bac7faf6d422061d759028f8e559"
+    },
+    {
+      "path": "src/memory_hub/retrieval/text.py",
+      "module": "retrieval",
+      "lines": 134,
+      "sha256": "44eb91494db5abe26077afbce68749c871747d7cd2b3df181581824f81dd62a0"
+    },
+    {
+      "path": "src/memory_hub/retrieval/web_queries.py",
+      "module": "retrieval",
+      "lines": 297,
+      "sha256": "327932b2f16026de210cddf75a140c965d21e8faa623cec13facb919c4aff966"
+    },
+    {
+      "path": "src/memory_hub/runtime.py",
+      "module": "root",
+      "lines": 71,
+      "sha256": "b485f2326c473e8d359e8c3700bd4dc1caaa38f9ca337aea498339d2d9b20532"
+    },
+    {
+      "path": "src/memory_hub/storage/__init__.py",
+      "module": "storage",
+      "lines": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "src/memory_hub/storage/agent_runs.py",
+      "module": "storage",
+      "lines": 111,
+      "sha256": "14c7c22f9c2dcf5446590085852463c51bfb4282fbca9924e4a51e4589d59826"
+    },
+    {
+      "path": "src/memory_hub/storage/archives.py",
+      "module": "storage",
+      "lines": 74,
+      "sha256": "dd5f179618da790b4efd2f1d14125b40ece0ffe5ff6a1519acbf7156d974676a"
+    },
+    {
+      "path": "src/memory_hub/storage/collaboration.py",
+      "module": "storage",
+      "lines": 1689,
+      "sha256": "3e3f3239ca38869b79415d69da1325f2eeece5fc451f497bbf221e354d61c3a0"
+    },
+    {
+      "path": "src/memory_hub/storage/cursors.py",
+      "module": "storage",
+      "lines": 20,
+      "sha256": "64979fe561f6ce2ba9beefe21e28106f2667bcfeb4600b1b64db211448b25dfa"
+    },
+    {
+      "path": "src/memory_hub/storage/database.py",
+      "module": "storage",
+      "lines": 139,
+      "sha256": "3525abc05a24f49f7ea49965cd3f501d5876a1996d18c9227cca6733dd9ab556"
+    },
+    {
+      "path": "src/memory_hub/storage/delegation.py",
+      "module": "storage",
+      "lines": 110,
+      "sha256": "50cbb3e3033c5ed4235144352bea67b808355a945c7b1bb572b5125278b279d6"
+    },
+    {
+      "path": "src/memory_hub/storage/handoffs.py",
+      "module": "storage",
+      "lines": 217,
+      "sha256": "aa992fef50ea882341abf9d0b0c6eb2b214bbe44dd073cf0715a26d794736562"
+    },
+    {
+      "path": "src/memory_hub/storage/ingest.py",
+      "module": "storage",
+      "lines": 74,
+      "sha256": "cd0d4ab68078580deca4185477e4d014a95a6065eb309efc88683b23b3ec23f0"
+    },
+    {
+      "path": "src/memory_hub/storage/lock_timing.py",
+      "module": "storage",
+      "lines": 61,
+      "sha256": "69810f494f66e17e4d49010700e602728e028aadf86296d6cc66e013eeb518c9"
+    },
+    {
+      "path": "src/memory_hub/storage/maintenance.py",
+      "module": "storage",
+      "lines": 73,
+      "sha256": "ba01b38735d89fd53397f6ee49d7bc4ac2cf101e758736b9f862be5a42721d13"
+    },
+    {
+      "path": "src/memory_hub/storage/memory_tasks.py",
+      "module": "storage",
+      "lines": 1420,
+      "sha256": "82c65f0149aa3293a215232c911f727f86ee85cdd91b05b33136edf43e909492"
+    },
+    {
+      "path": "src/memory_hub/storage/messages.py",
+      "module": "storage",
+      "lines": 331,
+      "sha256": "83e0d53eeb0c7c745fd5befc22ec4133c83ed04e56ad5d9d306b02e37b6558af"
+    },
+    {
+      "path": "src/memory_hub/storage/migrations.py",
+      "module": "storage",
+      "lines": 341,
+      "sha256": "53a36e0845996bf7877852017a10b3d3b53194e1b3d18aeae7a161f2b71b843e"
+    },
+    {
+      "path": "src/memory_hub/storage/project_stats.py",
+      "module": "storage",
+      "lines": 60,
+      "sha256": "228bafb53e03b2354d7e04893eed30d9c4b76f826342c2f7e5e76cd5d19f7bf6"
+    },
+    {
+      "path": "src/memory_hub/storage/projects.py",
+      "module": "storage",
+      "lines": 141,
+      "sha256": "35f0c3bf8409a1f2257f7e7b20af491c31ca54658933a55eac5bea74a7aa63e2"
+    },
+    {
+      "path": "src/memory_hub/storage/sanitize.py",
+      "module": "storage",
+      "lines": 28,
+      "sha256": "97db1d2589f431ac0babd9ea2cc52a6390c1eee4eb9eba7d8cd6426cc0bc1470"
+    },
+    {
+      "path": "src/memory_hub/storage/store.py",
+      "module": "storage",
+      "lines": 251,
+      "sha256": "07b7db0016387f79d897b60a348739f159b728a92d7922503388a9038f490cb8"
+    },
+    {
+      "path": "src/memory_hub/storage/structured_handoffs.py",
+      "module": "storage",
+      "lines": 24,
+      "sha256": "7c15a33098204d4b1cf3f2943a8b96132d9f1897a5adcd12f2b7f7ce6ad009fd"
+    },
+    {
+      "path": "src/memory_hub/storage/topics.py",
+      "module": "storage",
+      "lines": 385,
+      "sha256": "81339093ce81848503aaf752a3a15160a51ba4cfded8489b9acbd19f649771fa"
+    },
+    {
+      "path": "src/memory_hub/storage/values.py",
+      "module": "storage",
+      "lines": 14,
+      "sha256": "06d9e7c0c9a2608dd98957944d1f707111db381d7500f087f393c34d846b3f02"
+    },
+    {
+      "path": "src/memory_hub/sync/__init__.py",
+      "module": "sync",
+      "lines": 1,
+      "sha256": "9807670374a08f247f8d4aa3289ff4f39b16e40d4f8690f977166231551f8caf"
+    },
+    {
+      "path": "src/memory_hub/sync/client.py",
+      "module": "sync",
+      "lines": 673,
+      "sha256": "7d0848e76e54b4e413e8330e1757f91ebd023c75f9ba9161841b42206295d283"
+    },
+    {
+      "path": "src/memory_hub/sync/controls.py",
+      "module": "sync",
+      "lines": 210,
+      "sha256": "9dd96093111dafdcef3ee2567da897fa78d4ef5daba6d4aa57564e84e95b0107"
+    },
+    {
+      "path": "src/memory_hub/sync/devices.py",
+      "module": "sync",
+      "lines": 39,
+      "sha256": "b49f61e5e6c335ac6bf7b8ce3012355ddcab649593c170dc2ff006ec3b7250b5"
+    },
+    {
+      "path": "src/memory_hub/sync/identity.py",
+      "module": "sync",
+      "lines": 183,
+      "sha256": "dc81e3a7008c37cf71736b55746bef2a4be0d6f172f61d3d83a505eeeeec5266"
+    },
+    {
+      "path": "src/memory_hub/sync/protocol.py",
+      "module": "sync",
+      "lines": 40,
+      "sha256": "560596b1cbf9c471403eb5fdb53a796310a3f9f034d251a18335d55f6f088014"
+    },
+    {
+      "path": "src/memory_hub/sync/store.py",
+      "module": "sync",
+      "lines": 315,
+      "sha256": "553d9f9ced8dd85afb8f1acf916d96aedf8088c547ed999e0797449ee2a94ceb"
+    },
+    {
+      "path": "src/memory_hub/sync/worker.py",
+      "module": "sync",
+      "lines": 67,
+      "sha256": "84074c76a587fe322000064039844bd47edb7baf93a0207246a24a4545f19749"
+    },
+    {
+      "path": "src/memory_hub/sync_server/__init__.py",
+      "module": "sync_server",
+      "lines": 1,
+      "sha256": "62c5e98d37ee900c17bb55869577749c8903ac719327d155c7315b2a2f78a486"
+    },
+    {
+      "path": "src/memory_hub/sync_server/__main__.py",
+      "module": "sync_server",
+      "lines": 57,
+      "sha256": "f34f005d6da4a6bac291a664c8c1b7dff08bc1d37ee66e7b8f760eb86788863b"
+    },
+    {
+      "path": "src/memory_hub/sync_server/app.py",
+      "module": "sync_server",
+      "lines": 86,
+      "sha256": "d137e9ba1ad9c69f234f46ff70581b9b0f725f4b6c1c9e27bdb14a1b748ae2d2"
+    },
+    {
+      "path": "src/memory_hub/sync_server/backup.py",
+      "module": "sync_server",
+      "lines": 49,
+      "sha256": "ea16c91ed7203f831ef96526bc2cccaf0cead64ac29fa477533b44d0a0379a38"
+    },
+    {
+      "path": "src/memory_hub/sync_server/store.py",
+      "module": "sync_server",
+      "lines": 450,
+      "sha256": "420a823cd1b4db4b9b1efdb1a49223000e8475c02dae8d488b2eaeeeb2930cd4"
+    }
+  ],
+  "frontend": [
+    {
+      "path": "frontend/src/App.tsx",
+      "lines": 751,
+      "sha256": "ccba94ef8b1ecb10414c331bf82d30e2318e1524bca6640707e2d074727dae29"
+    },
+    {
+      "path": "frontend/src/api/client.ts",
+      "lines": 73,
+      "sha256": "c505ccb7dc8a02fb6941bdaf44bfd4ecdff7e9c7d2aadc0323eea756f51b7a6b"
+    },
+    {
+      "path": "frontend/src/api/types.ts",
+      "lines": 191,
+      "sha256": "1a29ef496a15276d8dcac6ed2f09395fb0eb1a964424801fbb16c10a74b7b274"
+    },
+    {
+      "path": "frontend/src/components/AgentIcon.tsx",
+      "lines": 64,
+      "sha256": "47076be56ec6b03474fd0a096f4648bef4b727a3a33976d56503a786d21ea493"
+    },
+    {
+      "path": "frontend/src/components/Brand.tsx",
+      "lines": 21,
+      "sha256": "cbdd30130bbb35bdbfeaf6ec3758281fa75f04f0a34e7df6885b8872891a95b2"
+    },
+    {
+      "path": "frontend/src/components/ConversationReader.tsx",
+      "lines": 191,
+      "sha256": "a130e4ed16c72b6292da7062d31b8dd0d8a4f2862b51690ae6956ac2c000c523"
+    },
+    {
+      "path": "frontend/src/components/FolderPicker.tsx",
+      "lines": 121,
+      "sha256": "7d85b9c6bff502ddfc2d97a0b6063f5e3a85ca411fda3ce30681515bcbc1d128"
+    },
+    {
+      "path": "frontend/src/components/Icon.tsx",
+      "lines": 40,
+      "sha256": "df24b01fdfeba387749e7f9c224c8e30b7ea2303933c8f893a59eac14874eaee"
+    },
+    {
+      "path": "frontend/src/components/Preferences.tsx",
+      "lines": 85,
+      "sha256": "a16d5aa6882dc6113ad326f9c0b0806f22b1ed1e0c63e0348cc4e0f274eac89b"
+    },
+    {
+      "path": "frontend/src/components/RenameDialog.tsx",
+      "lines": 54,
+      "sha256": "c601095e36d0e02f799cdb9d6a4f92359b1d6981885f0acd0f9bd3434d8f6ab3"
+    },
+    {
+      "path": "frontend/src/components/RowActions.tsx",
+      "lines": 89,
+      "sha256": "025e85f7d55cb8a12943f616091a621b474ede735e9a36bf76149797520a01a2"
+    },
+    {
+      "path": "frontend/src/components/SourceDiagnostics.tsx",
+      "lines": 60,
+      "sha256": "8ef9c2ca9c1b4c69e7044c22477a7f6160466ed6129e8f248689820c8d51e928"
+    },
+    {
+      "path": "frontend/src/components/readerGroups.ts",
+      "lines": 12,
+      "sha256": "4c2b8fbe8bed1e708f92e0c811fbec7bc33a5a596e65dd57223361949bc95511"
+    },
+    {
+      "path": "frontend/src/components/scanProgress.ts",
+      "lines": 9,
+      "sha256": "3841b3c78bc1804eff8d2876e9c23bb91725868edc436b5d8b3150956fe64cc7"
+    },
+    {
+      "path": "frontend/src/env.d.ts",
+      "lines": 1,
+      "sha256": "424faf9241dd699dda995b367ed36665732da1e6ec1f33b2fd40394488ecac92"
+    },
+    {
+      "path": "frontend/src/features/collaboration/CollaborationBoard.tsx",
+      "lines": 134,
+      "sha256": "d1ad0503de027ff905fd3dab817babd67486914975deb581d568bc0ac7cd7e46"
+    },
+    {
+      "path": "frontend/src/features/collaboration/EvidenceViewer.tsx",
+      "lines": 55,
+      "sha256": "45ee156c7affeca9e04cd0342d6498af07e8796a37d9fbce4d8d99462ce07b20"
+    },
+    {
+      "path": "frontend/src/features/collaboration/TaskCard.tsx",
+      "lines": 37,
+      "sha256": "5241889af8855eaf43bb00f11729f002d14bf4e1ca7f0b5ef0c0392c445755d7"
+    },
+    {
+      "path": "frontend/src/features/collaboration/TaskDetail.tsx",
+      "lines": 140,
+      "sha256": "2a10c3865b5d18fa4b173c2c0a3ff7abb8c7fb63e80916da999d344af5a0e7d4"
+    },
+    {
+      "path": "frontend/src/features/collaboration/TaskTimeline.tsx",
+      "lines": 28,
+      "sha256": "16e5d074ebe53aadbb3706788a180366cfe7e5a2fc1905030fc693d807bb93ad"
+    },
+    {
+      "path": "frontend/src/features/collaboration/boardModel.ts",
+      "lines": 214,
+      "sha256": "34e48dee7d593274ac3689ab35d49918a3e9c97de5c4e8d3c7fb8c6f4712d1eb"
+    },
+    {
+      "path": "frontend/src/features/collaboration/collaboration.css",
+      "lines": 240,
+      "sha256": "a9e9fc77ce3858fb5258139edf7501846644437a757b39c2df0ea22f49bedc6f"
+    },
+    {
+      "path": "frontend/src/features/collaboration/preview.tsx",
+      "lines": 66,
+      "sha256": "b9b7127e6427f6741125839166fbd523ca12600e99a930125e29b99724307f93"
+    },
+    {
+      "path": "frontend/src/features/collaboration/previewData.ts",
+      "lines": 71,
+      "sha256": "e0d557f0249ba9f410a526440716a6ebf8335c4d6ad96840663672a89ae81f68"
+    },
+    {
+      "path": "frontend/src/features/collaboration/useCollaboration.ts",
+      "lines": 107,
+      "sha256": "1a09ea6df9f33bb05c76569d5b3e1f365802ec31862ae334daba6d66a30ea2f6"
+    },
+    {
+      "path": "frontend/src/features/conversations/ConversationPane.tsx",
+      "lines": 340,
+      "sha256": "be522806ba90526b3b53fe98f0fe7e8fedc29762ef40724541a31ca59295da85"
+    },
+    {
+      "path": "frontend/src/features/projects/AgentSourceImport.tsx",
+      "lines": 136,
+      "sha256": "8807465002f47cea434f0ac9fb6f6a26a22919019310eba266916d29ef68cf71"
+    },
+    {
+      "path": "frontend/src/features/projects/CollaborationSettings.tsx",
+      "lines": 164,
+      "sha256": "f034fe145f0445323834a37f94712d0eb63c8307ec9f4d03d709c843d8442f9e"
+    },
+    {
+      "path": "frontend/src/features/projects/CreateProjectDialog.tsx",
+      "lines": 52,
+      "sha256": "dda5d1a6683a0f06d179321b4c2a0c4de5e5af223cecebc56f03c651a2110823"
+    },
+    {
+      "path": "frontend/src/features/projects/GlobalSettings.tsx",
+      "lines": 79,
+      "sha256": "206eae15ab922adc33fbca6a486b219ee7b57aad42522ba0b3c6483303fb5696"
+    },
+    {
+      "path": "frontend/src/features/projects/ProjectHandoffs.tsx",
+      "lines": 398,
+      "sha256": "4244965a8d49aca06ab6cf05ff1b36f921f887509a0ba473c11393d8e2d31ccc"
+    },
+    {
+      "path": "frontend/src/features/projects/ProjectOverview.tsx",
+      "lines": 77,
+      "sha256": "6813e2e891b3c006ab47a6becbb878db3d484e2a528ff2d05e6ac4bcaf6fb4a7"
+    },
+    {
+      "path": "frontend/src/features/projects/ProjectSettings.tsx",
+      "lines": 115,
+      "sha256": "4e4b3a535b617ffd47b822d590c68b331a757645514e1a7bba345a58a0581f81"
+    },
+    {
+      "path": "frontend/src/features/projects/ToolsPage.tsx",
+      "lines": 267,
+      "sha256": "3eada700858e987b3126228fec4d7fc3738a63cd740acab16dc0c75593e85eec"
+    },
+    {
+      "path": "frontend/src/features/projects/capabilities.ts",
+      "lines": 30,
+      "sha256": "d11f7d22682fe07347da8def613f82cdbb85e534a23d46a8d9ff9ccd26af5879"
+    },
+    {
+      "path": "frontend/src/features/projects/collaboration.css",
+      "lines": 9,
+      "sha256": "62377cd8e8f63ce1a364aed83636b1fabd47cb53c91d8a0778eee9223c94506f"
+    },
+    {
+      "path": "frontend/src/features/sync/SyncSettings.tsx",
+      "lines": 67,
+      "sha256": "07241c783d19fae4f763a04e2175e7d57bcc6e51c2fed81762d17f502728bd68"
+    },
+    {
+      "path": "frontend/src/hooks/useGeneration.ts",
+      "lines": 34,
+      "sha256": "39db7408b838260d36c0ffad40c62947368681c98b351962af7def77dadf83fd"
+    },
+    {
+      "path": "frontend/src/i18n.ts",
+      "lines": 23,
+      "sha256": "94fd35f04149f9b9cd3c5720cafbd27855c4229e5fc9059ad1ddcfcba3089b88"
+    },
+    {
+      "path": "frontend/src/main.tsx",
+      "lines": 5,
+      "sha256": "9e1749cd9647606b6222c8692f466d3662d99e55304cb663f17c02d4e57c9db4"
+    },
+    {
+      "path": "frontend/src/style.css",
+      "lines": 1796,
+      "sha256": "301471d1b1b12400cade3f37c128b3a6998dde3e772e3a27991919a087385781"
+    },
+    {
+      "path": "frontend/src/translate.ts",
+      "lines": 4,
+      "sha256": "fcf747993f2bace5b392ed99c23090a6da50455c244bdadd863115194038fc54"
+    }
+  ]
+}
