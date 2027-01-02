@@ -5,8 +5,11 @@ import os
 from pathlib import Path
 import secrets
 
+from .common import InstanceLock
 from .models import Source
 from .collaboration_models import RAW_LIMIT
+
+__all__ = ["APPEARANCE_THEMES", "HOOK_MODES", "RETIRED_CONFIG_KEYS", "HubConfig", "InstanceLock"]
 
 log = logging.getLogger(__name__)
 RETIRED_CONFIG_KEYS = frozenset({
@@ -167,30 +170,3 @@ class HubConfig:
         pending = self.data_dir / "config.pending"
         pending.write_text(json.dumps(self.public(), ensure_ascii=False, indent=2), encoding="utf-8")
         pending.replace(self.data_dir / "config.json")
-
-
-class InstanceLock:
-    def __init__(self, directory, filename="service.lock"):
-        self.path, self.file = Path(directory) / filename, None
-
-    def __enter__(self):
-        self.file = self.path.open("a+b")
-        # Windows can lock past EOF. A placeholder write can race another owner.
-        self.file.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            self.file.close()
-            raise RuntimeError("Memory Hub already running for this data directory") from exc
-        return self
-
-    def __exit__(self, *args):
-        if self.file:
-            self.file.close()

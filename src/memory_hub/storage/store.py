@@ -131,9 +131,6 @@ class HubStore:
     def create_topic(self, project_id, name, aliases, state="confirmed"):
         return self.topics.create(project_id, name, aliases, state)
 
-    def _topic(self, project_id, topic_id):
-        return self.topics.require(project_id, topic_id)
-
     def list_topics(self, project_id, query=""):
         return self.topics.list(project_id, query)
 
@@ -185,9 +182,6 @@ class HubStore:
     def delete_messages(self, project_id, message_ids, *, _sync_import=False):
         return self.messages.delete(project_id, message_ids, _sync_import=_sync_import)
 
-    def _provenance(self, item):
-        return self.conversations.provenance(item)
-
     def _provenance_batch(self, items: list[dict]) -> list[dict]:
         return self.conversations.provenance_batch(items)
 
@@ -216,9 +210,6 @@ class HubStore:
         return self.search.uncached_ranked_hits(
             expr, project_id, snapshot, topic_id, tools, since, until, roles, include_archived
         )
-
-    def _search_page(self, rows, expr, terms, limit, max_chars):
-        return self.search.page(rows, expr, terms, limit, max_chars)
 
     def get_topic_context(self, project_id, topic_id, query=None, max_chars=12000, cursor=None):
         return self.conversations.topic_context(project_id, topic_id, query, max_chars, cursor)

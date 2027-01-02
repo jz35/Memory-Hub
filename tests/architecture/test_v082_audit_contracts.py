@@ -95,8 +95,4 @@ def test_p3_zero_legacy_capture_paths_and_broken_discovery_cycle():
     fe_files = [item["path"] for item in loc["frontend"]]
     graph = mod.analyze_static_graph(REPO_ROOT, py_files, fe_files)
     cycles = graph["python"]["file_cycles"]
-    assert len(cycles) <= 1, f"Expected at most 1 remaining file cycle after P3, got: {cycles}"
-    for cycle in cycles:
-        assert not any("ingestion/discovery.py" in path or "/modules/" in path for path in cycle), (
-            f"Discovery/modules import cycle returned: {cycle}"
-        )
+    assert cycles == [], f"Expected zero real file import cycles after P7, got: {cycles}"
