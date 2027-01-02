@@ -93,3 +93,24 @@ def test_fts5_search_query_plan_drives_from_hit_cte(tmp_path):
         msg_idx = next((i for i, d in enumerate(details) if "m USING" in d), -1)
         assert hit_idx != -1, f"Expected FTS5 hit CTE scan first, got: {details}"
         assert msg_idx > hit_idx, f"Expected messages lookup after hit CTE, got: {details}"
+
+
+def test_production_search_plan_uses_fts_meta_without_messages_scan(tmp_path):
+    with closing(HubStore(tmp_path / "prod_plan.sqlite3")) as store:
+        pid = store.create_project("ProdPlanProj", [])
+        for i in range(50):
+            store.add_message(
+                pid, "s1", "codex", f"m{i}", "user", f"token_{i} sample body", source="fix", position=i
+            )
+        sql, args, _excl = store.search.build_query('"token_5"', pid, 1000)
+        assert sql
+        details = [r[3] for r in store.db.execute("EXPLAIN QUERY PLAN " + sql, args).fetchall()]
+        assert any("message_fts" in d for d in details), f"Expected message_fts driver, got: {details}"
+        assert any(("fts_meta" in d or "SEARCH fm USING" in d) and "PRIMARY KEY" in d for d in details), (
+            f"Expected fts_meta PRIMARY KEY lookup, got: {details}"
+        )
+        assert not any("SCAN messages" in d for d in details), f"Unexpected SCAN messages: {details}"
+        assert not any("TEMP B-TREE FOR GROUP BY" in d for d in details), (
+            f"Unexpected TEMP B-TREE FOR GROUP BY: {details}"
+        )
+
