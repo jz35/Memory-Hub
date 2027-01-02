@@ -28,6 +28,8 @@ from .targeted_scheduler import TargetedScheduler
 from .task_sessions import link_source_event, route
 
 MACOS_RESCAN_SECONDS = 10
+DEFAULT_HEALTHY_RESCAN_SECONDS = 300.0
+DEGRADED_RESCAN_SECONDS = 15.0
 _DEFAULT_WATCH_GLOBS = ("*.jsonl", "*.txt", "*.jsonl.zst")
 
 
@@ -57,11 +59,19 @@ class Collector:
         *,
         scheduler: TargetedScheduler | None = None,
         registry: AgentRegistry | None = None,
+        rescan_seconds: float | None = None,
+        watch_debounce_ms: int = 150,
+        watch_step_ms: int = 50,
+        root_poll_seconds: float = 5.0,
     ):
         self.store, self.sources, self.record_limit = store, sources, record_limit
         self.discovery, self.scout = discovery, scout
         self.scheduler = scheduler or TargetedScheduler()
         self.registry = registry if registry is not None else build_default_agent_registry(store=store)
+        self.rescan_seconds = rescan_seconds
+        self.watch_debounce_ms = max(10, int(watch_debounce_ms))
+        self.watch_step_ms = max(10, int(watch_step_ms))
+        self.root_poll_seconds = max(0.05, float(root_poll_seconds))
         self.stop = asyncio.Event()
         self._scan_lock = asyncio.Lock()
         self.scan_requested = asyncio.Event()
@@ -931,11 +941,14 @@ class Collector:
                 await asyncio.sleep(0)
 
     async def run(self):
-        await self._scan()
         roots, watcher = None, None
         changed = self.scan_requested
         on_macos = sys.platform == "darwin"
-        rescan_seconds = MACOS_RESCAN_SECONDS if on_macos else 60
+        base_rescan = (
+            float(self.rescan_seconds)
+            if self.rescan_seconds is not None
+            else (MACOS_RESCAN_SECONDS if on_macos else DEFAULT_HEALTHY_RESCAN_SECONDS)
+        )
         watcher_backoff = self._watcher_backoff_base
         watcher_retry_at = 0.0
         watcher_had_error = False
@@ -957,8 +970,8 @@ class Collector:
             try:
                 async for changes in awatch(
                     *paths,
-                    debounce=2000,
-                    step=200,
+                    debounce=self.watch_debounce_ms,
+                    step=self.watch_step_ms,
                     force_polling=True if on_macos else None,
                     watch_filter=lambda _change, path: any(fnmatch(Path(path).name, pat) for pat in active_globs),
                 ):
@@ -969,39 +982,69 @@ class Collector:
                     await asyncio.to_thread(self.enqueue_changed_paths, [p for _, p in changes])
             except Exception as exc:
                 self.store.diagnostic("watcher", "error", str(exc))
-                for root_path in paths:
-                    self.scheduler.mark_root_rescan(root_path)
-                self._targeted_ready.set()
-                changed.set()
+                if paths:
+                    for root_path in paths:
+                        self.scheduler.mark_root_rescan(root_path)
+                    self._targeted_ready.set()
+                else:
+                    changed.set()
                 watcher_had_error = True
                 watcher_retry_at = asyncio.get_running_loop().time() + watcher_backoff
                 watcher_backoff = min(watcher_backoff * 2.0, self._watcher_backoff_max)
 
-        last_scan = asyncio.get_running_loop().time()
+        async def _wait_for_wake(timeout_s: float) -> None:
+            if timeout_s <= 0 or self.stop.is_set() or self._targeted_ready.is_set() or changed.is_set():
+                return
+            waiters = [
+                asyncio.create_task(self.stop.wait()),
+                asyncio.create_task(self._targeted_ready.wait()),
+                asyncio.create_task(changed.wait()),
+            ]
+            try:
+                await asyncio.wait(waiters, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for waiter in waiters:
+                    if not waiter.done():
+                        waiter.cancel()
+                await asyncio.gather(*waiters, return_exceptions=True)
+
+        roots = await asyncio.to_thread(current_roots)
+        if roots:
+            active_globs = await asyncio.to_thread(self._active_watch_globs)
+            watcher = asyncio.create_task(watch(roots, active_globs))
+            await asyncio.sleep(0)
+        await self._scan()
+        loop = asyncio.get_running_loop()
+        last_scan = loop.time()
+        last_root_poll = last_scan
         try:
             while not self.stop.is_set():
-                now = asyncio.get_running_loop().time()
-                selected = await asyncio.to_thread(current_roots)
-                if selected != roots:
-                    if watcher:
-                        watcher.cancel()
-                        with suppress(asyncio.CancelledError):
-                            await watcher
-                    roots = selected
-                    watcher_backoff = self._watcher_backoff_base
-                    watcher_retry_at = 0.0
-                    watcher_had_error = False
-                    if roots:
-                        active_globs = await asyncio.to_thread(self._active_watch_globs)
-                        watcher = asyncio.create_task(watch(roots, active_globs))
-                    else:
-                        watcher = None
-                    changed.set()
-                elif roots and (watcher is None or watcher.done()) and not self.stop.is_set():
+                now = loop.time()
+                if changed.is_set() or now - last_root_poll >= self.root_poll_seconds:
+                    last_root_poll = now
+                    selected = await asyncio.to_thread(current_roots)
+                    if selected != roots:
+                        if watcher:
+                            watcher.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await watcher
+                        roots = selected
+                        watcher_backoff = self._watcher_backoff_base
+                        watcher_retry_at = 0.0
+                        watcher_had_error = False
+                        if roots:
+                            active_globs = await asyncio.to_thread(self._active_watch_globs)
+                            watcher = asyncio.create_task(watch(roots, active_globs))
+                        else:
+                            watcher = None
+                        changed.set()
+                if roots and (watcher is None or watcher.done()) and not self.stop.is_set():
                     if now >= watcher_retry_at:
                         active_globs = await asyncio.to_thread(self._active_watch_globs)
                         watcher = asyncio.create_task(watch(roots, active_globs))
-                        changed.set()
+                        await asyncio.sleep(0)
+                        for root_path in roots:
+                            self.scheduler.mark_root_rescan(root_path)
                         self._targeted_ready.set()
                 if self._targeted_ready.is_set():
                     self._targeted_ready.clear()
@@ -1010,19 +1053,20 @@ class Collector:
                     if outcome.get("more"):
                         self._targeted_ready.set()
                     if outcome.get("recovered"):
-                        last_scan = asyncio.get_running_loop().time()
-                if changed.is_set() or asyncio.get_running_loop().time() - last_scan >= rescan_seconds:
+                        last_scan = loop.time()
+                active_rescan = min(base_rescan, DEGRADED_RESCAN_SECONDS) if watcher_had_error else base_rescan
+                if changed.is_set() or loop.time() - last_scan >= active_rescan:
                     changed.clear()
                     await self._scan()
-                    last_scan = asyncio.get_running_loop().time()
-                now = asyncio.get_running_loop().time()
-                wait_s = 1.0
+                    last_scan = loop.time()
+                now = loop.time()
+                wait_s = min(
+                    max(0.0, (last_scan + active_rescan) - now),
+                    max(0.0, (last_root_poll + self.root_poll_seconds) - now),
+                )
                 if roots and (watcher is None or watcher.done()) and watcher_retry_at > now:
                     wait_s = min(wait_s, max(0.02, watcher_retry_at - now))
-                try:
-                    await asyncio.wait_for(self.stop.wait(), timeout=wait_s)
-                except TimeoutError:
-                    pass
+                await _wait_for_wake(wait_s)
         finally:
             self.stop.set()
             if watcher:
