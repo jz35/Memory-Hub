@@ -2,6 +2,7 @@
 
 from array import array
 import hashlib
+import heapq
 import json
 import re
 import time
@@ -20,7 +21,9 @@ from .text import (
 
 MAX_CACHED_HITS = 1_000_000
 _QUOTED_TERM_RE = re.compile(r'"((?:[^"]|"")*)"')
-_FETCH_BATCH = 4096
+_FETCH_BATCH = 8192
+TOP_K_EAGER = 64
+LAZY_THRESHOLD = 512
 
 
 def _expr_terms(expr: str) -> list[str]:
@@ -84,10 +87,118 @@ def _score_and_pack(seqs: list[int], ranks: list[float], ets: list[float]) -> ar
     return array("q", (item[2] for item in scored))
 
 
-def _dedup_and_rank_batches(batches, excluded_srows: set[int], *, timing: dict | None = None) -> array:
+def _topk_seqs(seqs: list[int], ranks: list[float], ets: list[float], k: int) -> array:
+    n = len(seqs)
+    if n <= k:
+        return _score_and_pack(seqs, ranks, ets)
+    best = min(ranks)
+    worst = max(ranks)
+    newest = max(ets)
+    oldest = min(ets)
+    rank_span = worst - best
+    seq_span = newest - oldest
+    heap: list = []
+    hpush = heapq.heappush
+    hrep = heapq.heapreplace
+    if rank_span and seq_span:
+        rw, tw = RELEVANCE_WEIGHT, RECENCY_WEIGHT
+        for i in range(k):
+            r, et, s = ranks[i], ets[i], seqs[i]
+            sc = rw * ((worst - r) / rank_span) + tw * ((et - oldest) / seq_span)
+            hpush(heap, (sc, et, s))
+        thresh_sc, thresh_et, thresh_s = heap[0]
+        r_cut = worst - max(0.0, (thresh_sc - tw - 1e-12) / rw) * rank_span
+        for i in range(k, n):
+            r = ranks[i]
+            if r > r_cut:
+                continue
+            et = ets[i]
+            s = seqs[i]
+            sc = rw * ((worst - r) / rank_span) + tw * ((et - oldest) / seq_span)
+            if sc > thresh_sc or (sc == thresh_sc and (et > thresh_et or (et == thresh_et and s > thresh_s))):
+                hrep(heap, (sc, et, s))
+                thresh_sc, thresh_et, thresh_s = heap[0]
+                r_cut = worst - max(0.0, (thresh_sc - tw - 1e-12) / rw) * rank_span
+    elif rank_span:
+        for i in range(k):
+            hpush(heap, (-ranks[i], ets[i], seqs[i]))
+        thresh_nr, thresh_et, thresh_s = heap[0]
+        thresh_r = -thresh_nr
+        for i in range(k, n):
+            r = ranks[i]
+            if r > thresh_r:
+                continue
+            nr = -r
+            et = ets[i]
+            s = seqs[i]
+            if nr > thresh_nr or (nr == thresh_nr and (et > thresh_et or (et == thresh_et and s > thresh_s))):
+                hrep(heap, (nr, et, s))
+                thresh_nr, thresh_et, thresh_s = heap[0]
+                thresh_r = -thresh_nr
+    else:
+        for i in range(k):
+            hpush(heap, (ets[i], seqs[i]))
+        thresh_et, thresh_s = heap[0]
+        for i in range(k, n):
+            et = ets[i]
+            if et < thresh_et:
+                continue
+            s = seqs[i]
+            if et > thresh_et or s > thresh_s:
+                hrep(heap, (et, s))
+                thresh_et, thresh_s = heap[0]
+    heap.sort(reverse=True)
+    return array("q", (item[-1] for item in heap))
+
+
+class _LazyRankedHits:
+    """Eagerly ranked Top-K hits with lazy exact full-sort on deep pagination."""
+
+    __slots__ = ("_total", "_top", "_full", "_seqs", "_ranks", "_ets")
+
+    def __init__(self, total: int, top: array, seqs: list[int], ranks: list[float], ets: list[float]) -> None:
+        self._total = total
+        self._top = top
+        self._full: array | None = None
+        self._seqs: list[int] | None = seqs
+        self._ranks: list[float] | None = ranks
+        self._ets: list[float] | None = ets
+
+    def __len__(self) -> int:
+        return self._total
+
+    def __bool__(self) -> bool:
+        return self._total > 0
+
+    def _ensure_full(self) -> array:
+        if self._full is None:
+            self._full = _score_and_pack(self._seqs or [], self._ranks or [], self._ets or [])
+            self._seqs = None
+            self._ranks = None
+            self._ets = None
+        return self._full
+
+    def __getitem__(self, item):
+        if self._full is None and isinstance(item, slice) and item.step is None:
+            start = 0 if item.start is None else item.start
+            stop = item.stop
+            if stop is not None and 0 <= start <= stop <= len(self._top):
+                return self._top[start:stop]
+        if self._full is None and isinstance(item, int) and 0 <= item < len(self._top):
+            return self._top[item]
+        return self._ensure_full()[item]
+
+    def __iter__(self):
+        return iter(self._ensure_full())
+
+
+def _dedup_and_rank_batches(
+    batches, excluded_srows: set[int], *, timing: dict | None = None
+) -> array | _LazyRankedHits:
     seqs: list[int] = []
     ranks: list[float] = []
     ets: list[float] = []
+    s_app, r_app, e_app = seqs.append, ranks.append, ets.append
     prev_s = -1
     non_monotonic = False
     raw_rows: list[tuple[int, float, float]] = []
@@ -100,20 +211,17 @@ def _dedup_and_rank_batches(batches, excluded_srows: set[int], *, timing: dict |
                 raw_rows.extend((r[0], r[1], r[2]) for r in batch if r[3] not in excluded_srows)
             else:
                 raw_rows.extend(batch)
-        else:
+        elif not check_excl:
             break_idx = -1
-            for idx_in_batch, row in enumerate(batch):
-                if check_excl and row[3] in excluded_srows:
-                    continue
-                s, r, et = row[0], row[1], row[2]
+            for idx_in_batch, (s, r, et) in enumerate(batch):
                 if s == prev_s:
                     if r < ranks[-1]:
                         ranks[-1] = r
                 elif s > prev_s:
                     prev_s = s
-                    seqs.append(s)
-                    ranks.append(r)
-                    ets.append(et)
+                    s_app(s)
+                    r_app(r)
+                    e_app(et)
                 else:
                     non_monotonic = True
                     raw_rows = list(zip(seqs, ranks, ets, strict=True))
@@ -124,10 +232,32 @@ def _dedup_and_rank_batches(batches, excluded_srows: set[int], *, timing: dict |
                     break_idx = idx_in_batch + 1
                     break
             if break_idx != -1:
-                if check_excl:
-                    raw_rows.extend((x[0], x[1], x[2]) for x in batch[break_idx:] if x[3] not in excluded_srows)
+                raw_rows.extend(batch[break_idx:])
+        else:
+            break_idx = -1
+            for idx_in_batch, row in enumerate(batch):
+                if row[3] in excluded_srows:
+                    continue
+                s, r, et = row[0], row[1], row[2]
+                if s == prev_s:
+                    if r < ranks[-1]:
+                        ranks[-1] = r
+                elif s > prev_s:
+                    prev_s = s
+                    s_app(s)
+                    r_app(r)
+                    e_app(et)
                 else:
-                    raw_rows.extend(batch[break_idx:])
+                    non_monotonic = True
+                    raw_rows = list(zip(seqs, ranks, ets, strict=True))
+                    raw_rows.append((s, r, et))
+                    seqs.clear()
+                    ranks.clear()
+                    ets.clear()
+                    break_idx = idx_in_batch + 1
+                    break
+            if break_idx != -1:
+                raw_rows.extend((x[0], x[1], x[2]) for x in batch[break_idx:] if x[3] not in excluded_srows)
         if timing is not None:
             t_score_acc += time.perf_counter() - t0
 
@@ -141,10 +271,14 @@ def _dedup_and_rank_batches(batches, excluded_srows: set[int], *, timing: dict |
         seqs = list(best_by_seq.keys())
         ranks = [v[0] for v in best_by_seq.values()]
         ets = [v[1] for v in best_by_seq.values()]
-    packed = _score_and_pack(seqs, ranks, ets)
+    if len(seqs) <= LAZY_THRESHOLD:
+        result: array | _LazyRankedHits = _score_and_pack(seqs, ranks, ets)
+    else:
+        top = _topk_seqs(seqs, ranks, ets, TOP_K_EAGER)
+        result = _LazyRankedHits(len(seqs), top, seqs, ranks, ets)
     if timing is not None:
         timing["score_s"] = t_score_acc + (time.perf_counter() - t_final0)
-    return packed
+    return result
 
 
 class Search:

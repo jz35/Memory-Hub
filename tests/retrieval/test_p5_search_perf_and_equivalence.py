@@ -344,3 +344,90 @@ def test_long_row_page_excerpt_performs_zero_fts_match_queries(tmp_path):
 
         assert "EXCERPT_NEEDLE_P5" in page["items"][0]["text"]
         assert not any("MATCH" in q.upper() for q in queries), f"Unexpected FTS MATCH in page(): {queries}"
+
+
+def test_lazy_topk_matches_legacy_across_shallow_and_deep_pages(tmp_path):
+    from memory_hub.retrieval.search import _LazyRankedHits
+
+    def _walk_pages(store: HubStore, pid: str, query: str, max_pages: int = 12) -> list[str]:
+        seen: list[str] = []
+        cursor = None
+        for _ in range(max_pages):
+            page = store.search_context(pid, query, cursor=cursor, limit=10, max_chars=12000)
+            seen.extend(item["id"] for item in page["items"])
+            cursor = page.get("next_cursor")
+            if not cursor:
+                break
+        return seen
+
+    with closing(HubStore(tmp_path / "lazy.sqlite3")) as store:
+        pid = store.create_project("LazyProj", [])
+        with store.transaction():
+            for i in range(650):
+                noise = " ".join(f"w{k}" for k in range(i % 25))
+                ts = f"2026-{(i % 12) + 1:02d}-{(i % 28) + 1:02d}T00:00:00Z"
+                body = f"lazyboth {noise}" + ((" " + "pad " * 300) if i % 50 == 0 else "")
+                store.add_message(pid, "s1", "codex", f"b{i}", "user", body, source="fix", position=i, timestamp=ts)
+            # Degenerate case 1: rank_span == 0, seq_span > 0
+            for i in range(560):
+                ts = f"2026-{(i % 12) + 1:02d}-{(i % 28) + 1:02d}T00:00:00Z"
+                store.add_message(pid, "s2", "codex", f"r{i}", "user", "lazyeqrank", source="fix", position=i, timestamp=ts)
+            # Degenerate case 2: rank_span > 0, seq_span == 0
+            for i in range(560):
+                noise = " ".join(f"q{k}" for k in range(i % 20))
+                store.add_message(
+                    pid, "s3", "codex", f"t{i}", "user", f"lazyeqts {noise}",
+                    source="fix", position=i, timestamp="2026-06-01T00:00:00Z",
+                )
+            # Degenerate case 3: both rank_span == 0 and seq_span == 0
+            for i in range(560):
+                store.add_message(
+                    pid, "s4", "codex", f"c{i}", "user", "lazyeqboth",
+                    source="fix", position=i, timestamp="2026-06-01T00:00:00Z",
+                )
+
+        snap = int(store.db.execute("SELECT max(seq) FROM messages").fetchone()[0])
+
+        # Shallow pages keep _LazyRankedHits._full unmaterialized with zero bm25 queries on Page 2.
+        p1 = store.search_context(pid, "lazyboth", limit=10, max_chars=12000)
+        cached = store._search_cache[1]
+        assert isinstance(cached, _LazyRankedHits)
+        assert cached._full is None
+
+        queries: list[str] = []
+        store.db.set_trace_callback(queries.append)
+        try:
+            p2 = store.search_context(pid, "lazyboth", limit=10, max_chars=12000, cursor=p1["next_cursor"])
+        finally:
+            store.db.set_trace_callback(None)
+        assert cached._full is None
+        assert not any("bm25(" in q for q in queries)
+
+        # Deep pagination lazily materializes _full and frees raw lists, still with zero bm25 queries.
+        queries.clear()
+        store.db.set_trace_callback(queries.append)
+        try:
+            seen = [item["id"] for item in p1["items"]] + [item["id"] for item in p2["items"]]
+            cursor = p2["next_cursor"]
+            for _ in range(10):
+                pg = store.search_context(pid, "lazyboth", limit=10, max_chars=12000, cursor=cursor)
+                seen.extend(item["id"] for item in pg["items"])
+                cursor = pg.get("next_cursor")
+                if not cursor:
+                    break
+        finally:
+            store.db.set_trace_callback(None)
+        assert isinstance(cached._full, array)
+        assert cached._seqs is None
+        assert not any("bm25(" in q for q in queries)
+        assert len(seen) == 120 and len(set(seen)) == 120
+
+        expected_both = _legacy_ranked_ids(store, and_expression("lazyboth"), pid, snap)[:120]
+        assert seen == expected_both
+
+        # Verify all 3 degenerate span cases match legacy reference bit-for-bit across 120 items.
+        for q in ("lazyeqrank", "lazyeqts", "lazyeqboth"):
+            actual = _walk_pages(store, pid, q, max_pages=12)
+            expected = _legacy_ranked_ids(store, and_expression(q), pid, snap)[:120]
+            assert actual == expected, f"Mismatch for degenerate query {q}"
+
