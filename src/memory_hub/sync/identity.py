@@ -11,8 +11,7 @@ from uuid import UUID, uuid4
 
 def get_device_id(directory):
     # This file is deliberately outside database backups and contains no credential.
-    # Imported here: config -> collector -> store -> sync.identity is a module cycle.
-    from ..config import InstanceLock
+    from ..common import InstanceLock
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + 5

@@ -1,24 +1,17 @@
 """CaptureAdapter wrapper for legacy custom_spec JSONL sources."""
 
-import os
 from pathlib import Path
 
 from ....ingestion.adapters import parse_custom_record
 from ....ingestion.custom_sources import open_custom_log
 from ..domain.capabilities import AgentDescriptor
-from ..domain.contracts import (
-    AdapterSource,
-    Checkpoint,
-    ProjectHint,
-    ReadBatch,
-    SessionRef,
-    WatchSpec,
-)
+from ..domain.contracts import AdapterSource, ProjectHint, SessionRef
 from .jsonl_reader import (
     DEFAULT_RECORD_LIMIT,
     BaseCaptureAdapter,
     discover_root_sources,
     fallback_session,
+    iter_safe_jsonl_files,
 )
 from .legacy_compat import legacy_source_key
 
@@ -30,6 +23,7 @@ class CustomSpecCaptureAdapter(BaseCaptureAdapter):
     compatible_cursor_versions = (1,)
     quarantine_on_rewrite = True
     tracks_malformed_counts = True
+    allow_malformed_skip = True
 
     def __init__(self, agent_id: str, custom_spec: dict, *, record_limit: int = DEFAULT_RECORD_LIMIT) -> None:
         super().__init__(record_limit=record_limit)
@@ -53,16 +47,8 @@ class CustomSpecCaptureAdapter(BaseCaptureAdapter):
         root = Path(source.path).resolve()
         if root.is_file():
             files = [root] if not root.is_symlink() else []
-        elif root.is_dir():
-            files = []
-            for directory, dirs, names in os.walk(root, followlinks=False):
-                dirs[:] = sorted(d for d in dirs if not (Path(directory) / d).is_symlink())
-                for name in sorted(names):
-                    p = Path(directory) / name
-                    if p.is_file() and not p.is_symlink() and p.suffix == ".jsonl" and p.resolve().is_relative_to(root):
-                        files.append(p)
         else:
-            files = []
+            files = iter_safe_jsonl_files(root)
         return tuple(
             SessionRef(
                 agent_id=self.descriptor.agent_id,
@@ -75,41 +61,11 @@ class CustomSpecCaptureAdapter(BaseCaptureAdapter):
             for p in files
         )
 
-    def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
-        return session.hint
-
-    def read(
-        self,
-        source: AdapterSource,
-        session: SessionRef,
-        checkpoint: Checkpoint | None = None,
-        *,
-        max_bytes: int = 512 * 1024,
-        stop=None,
-        prefix_hash_fn=None,
-    ) -> ReadBatch:
-        def _opener(path: Path, _compressed: bool):
-            return lambda: open_custom_log(path, Path(source.authorized_root), source.root_identity)
-
-        def _parse(raw: bytes) -> list:
-            ev = parse_custom_record(raw, self.custom_spec)
-            return [ev] if ev is not None else []
-
-        return self._read_jsonl_batch(
-            source,
-            session,
-            checkpoint,
-            max_bytes=max_bytes,
-            parse_line=_parse,
-            allow_malformed_skip=True,
-            opener_factory=_opener,
-            stop=stop,
-            prefix_hash_fn=prefix_hash_fn,
+    def _jsonl_opener_factory(self, source: AdapterSource):
+        return lambda path, _compressed: lambda: open_custom_log(
+            path, Path(source.authorized_root), source.root_identity
         )
 
-    def watch_spec(self, source: AdapterSource) -> WatchSpec:
-        return WatchSpec(
-            agent_id=self.descriptor.agent_id,
-            root=str(Path(source.path).resolve()),
-            include_globs=("*.jsonl",),
-        )
+    def _parse_jsonl_line(self, raw: bytes) -> list:
+        ev = parse_custom_record(raw, self.custom_spec)
+        return [ev] if ev is not None else []

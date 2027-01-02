@@ -5,7 +5,6 @@ from contextlib import suppress
 from dataclasses import replace
 from fnmatch import fnmatch
 import gc
-import hashlib
 import inspect
 import json
 import os
@@ -20,9 +19,12 @@ from ..modules.agents.public import (
     AdapterSource,
     AgentRegistry,
     build_default_agent_registry,
+    check_boundary as _check_boundary,
     checkpoint_from_legacy_dict,
     checkpoint_to_legacy_dict,
+    fallback_session as _fallback_session,
     from_legacy_source,
+    prefix_hash as _prefix_hash,
 )
 from .codex_archive import logical_jsonl
 from .oversized_records import absolute_cwd
@@ -43,18 +45,7 @@ _DEFAULT_WATCH_GLOBS = ("*.jsonl", "*.txt", "*.jsonl.zst")
 
 
 def prefix_hash(path, count, stop=None, *, opener=None):
-    digest = hashlib.sha256()
-    with (opener() if opener else Path(path).open("rb")) as f:
-        remaining = count
-        while remaining:
-            if stop and stop.is_set():
-                raise InterruptedError("collection stopped")
-            piece = f.read(min(65536, remaining))
-            if not piece:
-                break
-            digest.update(piece)
-            remaining -= len(piece)
-    return digest.hexdigest()
+    return _prefix_hash(opener or (lambda: Path(path).open("rb")), count, stop)
 
 
 class Collector:
@@ -536,14 +527,7 @@ class Collector:
 
     @staticmethod
     def check_boundary(source, path):
-        if source.authorized_root:
-            allowed = Path(source.authorized_root)
-            if (
-                f"{allowed.stat().st_dev}:{allowed.stat().st_ino}" != source.root_identity
-                or not path.resolve().is_relative_to(allowed)
-                or path.is_symlink()
-            ):
-                raise ValueError("discovered source left its authorized root")
+        _check_boundary(source, path)
 
     def _drop_source_backlog(self, source) -> None:
         self.scheduler.drop_source(f"{source.tool}:{self._resolve_root(source.path)}")
@@ -577,7 +561,7 @@ class Collector:
 
     @staticmethod
     def fallback_session(path):
-        return path.stem + ":" + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:12]
+        return _fallback_session(path)
 
     def _diagnostic(self, source, path, status, detail, *, key=None, **metadata):
         self.store.diagnostic(

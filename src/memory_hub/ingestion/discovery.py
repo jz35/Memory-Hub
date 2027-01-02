@@ -340,13 +340,19 @@ class DiscoveryManager:
                         elif row['tool'] == 'cursor' or (custom_spec and path.suffix == '.jsonl'):
                             state = 'accepted'
                         elif is_registered_ext:
-                            state = self._registered_file_state(root, row['tool'], path, row['project_id'])
+                            state = self._adapter_file_state(
+                                root, row['tool'], path, row['project_id'], self.registry.get_capture(row['tool'])
+                            )
                         elif path.suffix != '.jsonl':
                             state = 'unsupported'
                         elif row['tool'] == 'claude':
                             state = self._claude_file_state(path, row['project_id'])
                         elif row['tool'] == 'antigravity':
-                            state = self._antigravity_file_state(root, path, row['project_id'])
+                            from ..modules.agents.public import AntigravityCaptureAdapter
+
+                            state = self._adapter_file_state(
+                                root, 'antigravity', path, row['project_id'], AntigravityCaptureAdapter()
+                            )
                         else:
                             state = self._codex_state(path, located, row['project_id'])
                     except (OSError, ValueError, TypeError, AttributeError):
@@ -387,27 +393,12 @@ class DiscoveryManager:
                 self.store.diagnostic(root_key, 'error', str(exc), **metadata)
         return sources
 
-    def _registered_file_state(self, root, tool, path, project_id):
+    def _adapter_file_state(self, root, tool, path, project_id, adapter):
         from ..modules.agents.public import AdapterSource, SessionRef
 
-        adapter = self.registry.get_capture(tool)
         hint = adapter.resolve(
             AdapterSource(agent_id=tool, path=str(root)),
             SessionRef(tool, '', str(path), '', str(path)),
-        )
-        if hint.confidence == 'exact' and hint.cwd:
-            return 'accepted' if self.store.resolve_project(hint.cwd) == project_id else 'unmatched'
-        if hint.confidence == 'ambiguous':
-            return 'unmatched'
-        return 'pending'
-
-    def _antigravity_file_state(self, root, path, project_id):
-        from ..modules.agents.public import AdapterSource, AntigravityCaptureAdapter, SessionRef
-
-        adapter = AntigravityCaptureAdapter()
-        hint = adapter.resolve(
-            AdapterSource(agent_id='antigravity', path=str(root)),
-            SessionRef('antigravity', '', str(path), '', str(path)),
         )
         if hint.confidence == 'exact' and hint.cwd:
             return 'accepted' if self.store.resolve_project(hint.cwd) == project_id else 'unmatched'

@@ -14,10 +14,9 @@ from ..domain.contracts import (
     ProjectHint,
     ReadBatch,
     SessionRef,
-    WatchSpec,
     stable_event_id,
 )
-from .jsonl_reader import BaseCaptureAdapter, discover_root_sources, scan_bounded_jsonl
+from .jsonl_reader import BaseCaptureAdapter, discover_root_sources
 from .legacy_compat import legacy_source_key
 
 _TRANSCRIPT_NAMES = ("transcript.jsonl", "transcript_full.jsonl")
@@ -25,6 +24,10 @@ _METADATA_NAMES = ("metadata.json", "workspace.json")
 _SUMMARY_DB_NAME = "conversation_summaries.db"
 _SKIP_SESSION_SEGMENTS = frozenset({".system_generated", "logs"})
 _AG_KNOWN_TYPES = frozenset({"USER_INPUT", "PLANNER_RESPONSE", "SYSTEM_MESSAGE", "CHECKPOINT", "GENERIC"})
+_AG_MESSAGE_TYPES = {
+    "USER_INPUT": ("user", (None, "", "USER_EXPLICIT")),
+    "PLANNER_RESPONSE": ("assistant", (None, "", "MODEL")),
+}
 _WIN_URI_DRIVE_RE = re.compile(r"^/([A-Za-z]:/.*)$")
 
 
@@ -242,6 +245,8 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
     cursor_version = 1
     compatible_cursor_versions = (1,)
     route_oversized_to_malformed = True
+    watch_include_globs = ("transcript*.jsonl", "metadata.json", "workspace.json", "conversation_summaries.db")
+    watch_exclude_if_sibling = (("transcript_full.jsonl", "transcript.jsonl"),)
 
     def discover(self, roots: tuple[str, ...] = ()) -> tuple[AdapterSource, ...]:
         return discover_root_sources(
@@ -363,28 +368,18 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
         *,
         max_bytes: int = 512 * 1024,
     ) -> ReadBatch:
-        path = Path(session.path)
-        root = Path(source.path).resolve()
-        if path.is_symlink() or not path.resolve().is_relative_to(root) or not path.is_file():
-            raise ValueError("antigravity transcript escaped its root")
-
-        stat = path.stat()
-        identity = f"{stat.st_dev}:{stat.st_ino}"
-        offset = checkpoint.offset if (checkpoint is not None and checkpoint.identity == identity) else 0
-        generation = checkpoint.generation if checkpoint is not None else 0
-        if stat.st_size < offset:
-            offset = 0
-            generation += 1
-
+        path, root, stat, identity, offset, generation, records, diagnostics, end, prefix_hash_hex, hit_eof = (
+            self._scan_simple_jsonl(
+                source,
+                session,
+                checkpoint,
+                max_bytes=max_bytes,
+                drain_oversized=True,
+                escape_error="antigravity transcript escaped its root",
+            )
+        )
         pending_events: list[tuple[int, str, str, str | None, str, int | None, bool]] = []
         wanted_full_steps: set[int] = set()
-        records, diagnostics, end, prefix_hash_hex, hit_eof = scan_bounded_jsonl(
-            path,
-            offset=offset,
-            record_limit=self.record_limit,
-            max_bytes=max_bytes,
-            drain_oversized=True,
-        )
         for start, raw in records:
             try:
                 obj = json.loads(raw.decode("utf-8-sig"))
@@ -397,24 +392,18 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
 
             rec_type = obj.get("type")
             if isinstance(rec_type, str) and rec_type in _AG_KNOWN_TYPES:
-                src = obj.get("source")
-                content = obj.get("content")
-                step_idx = obj.get("step_index") if isinstance(obj.get("step_index"), int) else None
-                truncated = "content" in (obj.get("truncated_fields") or ())
-                if rec_type == "USER_INPUT":
-                    if src in (None, "", "USER_EXPLICIT") and isinstance(content, str) and content.strip():
+                spec = _AG_MESSAGE_TYPES.get(rec_type)
+                if spec is not None:
+                    role_val, allowed_src = spec
+                    content = obj.get("content")
+                    if obj.get("source") in allowed_src and isinstance(content, str) and content.strip():
+                        step_idx = obj.get("step_index") if isinstance(obj.get("step_index"), int) else None
+                        truncated = "content" in (obj.get("truncated_fields") or ())
                         ts = obj.get("created_at") if isinstance(obj.get("created_at"), str) else None
                         nid = f"{session.native_session_id}:step-{step_idx}" if step_idx is not None else ""
                         if truncated and step_idx is not None:
                             wanted_full_steps.add(step_idx)
-                        pending_events.append((start, "user", content, ts, nid, step_idx, truncated))
-                elif rec_type == "PLANNER_RESPONSE":
-                    if src in (None, "", "MODEL") and isinstance(content, str) and content.strip():
-                        ts = obj.get("created_at") if isinstance(obj.get("created_at"), str) else None
-                        nid = f"{session.native_session_id}:step-{step_idx}" if step_idx is not None else ""
-                        if truncated and step_idx is not None:
-                            wanted_full_steps.add(step_idx)
-                        pending_events.append((start, "assistant", content, ts, nid, step_idx, truncated))
+                        pending_events.append((start, role_val, content, ts, nid, step_idx, truncated))
                 # SYSTEM_MESSAGE, CHECKPOINT, GENERIC, and tool-only PLANNER_RESPONSE are skipped silently.
                 continue
 
@@ -469,12 +458,4 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
             candidate_checkpoint=candidate,
             has_more=(not finished) and (end - offset >= max_bytes),
             diagnostics=tuple(diagnostics),
-        )
-
-    def watch_spec(self, source: AdapterSource) -> WatchSpec:
-        return WatchSpec(
-            agent_id="antigravity",
-            root=str(Path(source.path).resolve()),
-            include_globs=("transcript*.jsonl", "metadata.json", "workspace.json", "conversation_summaries.db"),
-            exclude_if_sibling=(("transcript_full.jsonl", "transcript.jsonl"),),
         )

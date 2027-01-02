@@ -23,12 +23,10 @@ export type ProjectSourceCandidate = {
   matched_workspaces?: {path: string; match: 'exact' | 'parent' | 'child'}[];
   preview_limited?: boolean;
 };
-export type ProjectSourcePreview = {project_path: string; sources: ProjectSourceCandidate[]};
 export type ProjectSourceResult = Pick<ProjectSourceCandidate, 'tool' | 'source_path'> & (
   {status: 'enabled'; discovery_id: string; has_messages: boolean}
   | {status: 'failed'; error: string}
 );
-export type ProjectDiscoveryResult = {project_id: string; created: boolean; sources: ProjectSourceResult[]};
 export type Project = {id: string; name: string; enabled: number; archived: boolean; pinned: boolean; pin_version: number; paths: string[]; primary_path: string | null; devices: string[]; messages: number; conversations: number; turns: number; content_version?: string; cursor_candidates: CursorCandidate[]};
 export type Discovery = {id: string; project_id: string; tool: string; name?: string; root: string; enabled: number; counts: Record<string, number>; has_messages: boolean};
 export type Installation = {journal_id: string; project_id: string | null; tool: string; status: string; root: string};
@@ -140,7 +138,6 @@ export type HandoffDetail = Handoff & {
 };
 export type HandoffPage = {items: Handoff[]; next_cursor: string | null};
 export type Preview = {id: string; root: string; files: {path: string; content: string; changed: boolean}[]; note: string};
-export type Api = <T>(path: string, body?: unknown) => Promise<T>;
 export type AgentRunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'timed_out' | 'cancelled' | 'interrupted';
 
 export type AgentRun = {

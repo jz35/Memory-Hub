@@ -44,19 +44,28 @@ def syntax_command(argv):
     return argv
 
 
-def git(root, *args, data=b"", index=None):
-    env = environment()
+def safe_git_env(base_env, *, strict_config=False, index=None):
+    env = {key: value for key, value in base_env.items() if not key.upper().startswith("GIT_")}
     env.update(
-        GIT_CONFIG_NOSYSTEM="1",
-        GIT_CONFIG_GLOBAL=os.devnull,
         GIT_OPTIONAL_LOCKS="0",
         GIT_TERMINAL_PROMPT="0",
         GIT_NO_LAZY_FETCH="1",
-        GIT_LITERAL_PATHSPECS="1",
-        GIT_NO_REPLACE_OBJECTS="1",
+        LC_ALL="C",
     )
+    if strict_config:
+        env.update(
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_LITERAL_PATHSPECS="1",
+            GIT_NO_REPLACE_OBJECTS="1",
+        )
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
+    return env
+
+
+def git(root, *args, data=b"", index=None):
+    env = safe_git_env(environment(), strict_config=True, index=index)
     cmd = [
         "git",
         "-c",

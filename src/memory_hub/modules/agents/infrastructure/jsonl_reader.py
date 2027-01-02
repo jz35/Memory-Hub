@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 import hashlib
+import os
 from pathlib import Path
 
 from ....ingestion.codex_archive import UNCOMPRESSED_LINE_CEILING, archived_codex, open_transcript, prefix_digest
@@ -14,6 +15,7 @@ from ..domain.contracts import (
     ProjectHint,
     ReadBatch,
     SessionRef,
+    WatchSpec,
     check_cursor_compatibility,
     stable_event_id,
 )
@@ -112,6 +114,36 @@ def scan_bounded_jsonl(
     return records, diagnostics, end, consumed.hexdigest(), hit_eof
 
 
+def iter_safe_jsonl_files(root: Path, *, max_files: int | None = None) -> list[Path]:
+    """Walk root without following symlinks or junctions, returning sorted .jsonl files inside root."""
+    if not root.is_dir() or root.is_symlink():
+        return []
+    found: list[Path] = []
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in sorted(entries, key=lambda e: e.name):
+                path = Path(entry.path)
+                is_junction = getattr(entry, "is_junction", None)
+                try:
+                    if (
+                        entry.is_symlink()
+                        or (is_junction is not None and is_junction())
+                        or path.resolve() != path
+                        or not path.is_relative_to(root)
+                    ):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(path)
+                    elif path.suffix == ".jsonl" and entry.is_file(follow_symlinks=False):
+                        found.append(path)
+                        if max_files is not None and len(found) > max_files:
+                            raise ValueError(f"source exceeds max_files limit ({max_files})")
+                except OSError:
+                    continue
+    return found
+
+
 class BaseCaptureAdapter:
     """Shared default lifecycle hooks for CaptureAdapter implementations."""
 
@@ -122,6 +154,11 @@ class BaseCaptureAdapter:
     tracks_malformed_counts: bool = False
     route_oversized_to_malformed: bool = False
     requires_cwd_for_shared_root: bool = True
+    allow_malformed_skip: bool = False
+    watch_include_globs: tuple[str, ...] = ("*.jsonl",)
+    watch_ignore_dirs: tuple[str, ...] = ()
+    watch_supports_archives: bool = False
+    watch_exclude_if_sibling: tuple[tuple[str, str], ...] = ()
 
     def __init__(self, record_limit: int = DEFAULT_RECORD_LIMIT) -> None:
         self.record_limit = record_limit
@@ -205,6 +242,75 @@ class BaseCaptureAdapter:
 
     def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
         return session.hint
+
+    def watch_spec(self, source: AdapterSource) -> WatchSpec:
+        return WatchSpec(
+            agent_id=self.descriptor.agent_id,
+            root=str(Path(source.path).resolve()),
+            include_globs=self.watch_include_globs,
+            ignore_dirs=self.watch_ignore_dirs,
+            supports_archives=self.watch_supports_archives,
+            exclude_if_sibling=self.watch_exclude_if_sibling,
+        )
+
+    def _parse_jsonl_line(self, raw: bytes) -> list:
+        agent_id = getattr(getattr(self, "descriptor", None), "agent_id", type(self).__name__)
+        raise TypeError(f"{agent_id} must implement _parse_jsonl_line or override read()")
+
+    def _jsonl_opener_factory(self, source: AdapterSource) -> Callable[[Path, bool], Callable] | None:
+        return None
+
+    def read(
+        self,
+        source: AdapterSource,
+        session: SessionRef,
+        checkpoint: Checkpoint | None = None,
+        *,
+        max_bytes: int = 512 * 1024,
+        stop=None,
+        prefix_hash_fn=None,
+    ) -> ReadBatch:
+        return self._read_jsonl_batch(
+            source,
+            session,
+            checkpoint,
+            max_bytes=max_bytes,
+            parse_line=self._parse_jsonl_line,
+            allow_malformed_skip=self.allow_malformed_skip,
+            opener_factory=self._jsonl_opener_factory(source),
+            stop=stop,
+            prefix_hash_fn=prefix_hash_fn,
+        )
+
+    def _scan_simple_jsonl(
+        self,
+        source: AdapterSource,
+        session: SessionRef,
+        checkpoint: Checkpoint | None,
+        *,
+        max_bytes: int,
+        drain_oversized: bool,
+        escape_error: str,
+    ):
+        path = Path(session.path)
+        root = Path(source.path).resolve()
+        if path.is_symlink() or not path.resolve().is_relative_to(root) or not path.is_file():
+            raise ValueError(escape_error)
+        stat = path.stat()
+        identity = f"{stat.st_dev}:{stat.st_ino}"
+        offset = checkpoint.offset if (checkpoint is not None and checkpoint.identity == identity) else 0
+        generation = checkpoint.generation if checkpoint is not None else 0
+        if stat.st_size < offset:
+            offset = 0
+            generation += 1
+        records, diagnostics, end, prefix_hash_hex, hit_eof = scan_bounded_jsonl(
+            path,
+            offset=offset,
+            record_limit=self.record_limit,
+            max_bytes=max_bytes,
+            drain_oversized=drain_oversized,
+        )
+        return path, root, stat, identity, offset, generation, records, diagnostics, end, prefix_hash_hex, hit_eof
 
     def _read_jsonl_batch(
         self,

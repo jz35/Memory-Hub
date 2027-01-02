@@ -38,6 +38,7 @@ from .infrastructure.capability_adapters import RunnerExecuteAdapter
 from .infrastructure.custom_spec_adapter import CustomSpecCaptureAdapter
 from .infrastructure.declarative_jsonl_adapter import DeclarativeJsonlCaptureAdapter
 from .infrastructure.default_registry import build_default_agent_registry
+from .infrastructure.jsonl_reader import check_boundary, fallback_session, prefix_hash
 from .infrastructure.legacy_compat import (
     checkpoint_from_legacy_dict,
     checkpoint_to_legacy_dict,
@@ -72,14 +73,17 @@ __all__ = [
     "UnifiedAgentAdapter",
     "WatchSpec",
     "build_default_agent_registry",
+    "check_boundary",
     "check_cursor_compatibility",
     "checkpoint_from_legacy_dict",
     "checkpoint_to_legacy_dict",
     "evaluate_project_capabilities",
     "extract_jsonl_record",
+    "fallback_session",
     "from_legacy_source",
     "legacy_source_key",
     "lookup_antigravity_summary",
+    "prefix_hash",
     "resolve_effective_capabilities",
     "stable_event_id",
     "validate_declarative_jsonl_config",
