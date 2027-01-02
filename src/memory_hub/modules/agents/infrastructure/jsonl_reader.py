@@ -174,6 +174,7 @@ class BaseCaptureAdapter:
             bool(cp)
             and not cp.get("quarantined")
             and not cp.get("parser_refresh")
+            and not cp.get("mtime_racy")
             and cp.get("parser_version", 1) >= self.cursor_version
             and cp.get("size") == stat_result.st_size
             and cp.get("mtime") == stat_result.st_mtime_ns
@@ -191,6 +192,7 @@ class BaseCaptureAdapter:
         return (
             not session.compressed
             and not cp.get("parser_refresh")
+            and not cp.get("mtime_racy")
             and cp.get("size") == stat.st_size
             and cp.get("mtime") == stat.st_mtime_ns
         )

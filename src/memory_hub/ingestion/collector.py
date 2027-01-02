@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from watchfiles import awatch
 
@@ -30,6 +31,7 @@ from .task_sessions import link_source_event, route
 MACOS_RESCAN_SECONDS = 10
 DEFAULT_HEALTHY_RESCAN_SECONDS = 300.0
 DEGRADED_RESCAN_SECONDS = 15.0
+RACY_MTIME_WINDOW_NS = 50_000_000
 _DEFAULT_WATCH_GLOBS = ("*.jsonl", "*.txt", "*.jsonl.zst")
 
 
@@ -629,6 +631,7 @@ class Collector:
             unchanged = (
                 not compressed
                 and not refreshing
+                and not cp.get("mtime_racy")
                 and cp.get("size") == stat.st_size
                 and cp.get("mtime") == stat.st_mtime_ns
             )
@@ -785,6 +788,10 @@ class Collector:
                 new_cp.update(cp_fields)
             if not compressed and finished:
                 new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+                if abs(time.time_ns() - stat.st_mtime_ns) < RACY_MTIME_WINDOW_NS:
+                    new_cp["mtime_racy"] = True
+                else:
+                    new_cp.pop("mtime_racy", None)
             self.store.save_checkpoint(key, new_cp)
             caught_up_fn = getattr(adapter, "caught_up_detail", lambda _p: "")
             detail = caught_up_fn(path)

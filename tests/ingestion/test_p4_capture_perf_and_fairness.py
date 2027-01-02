@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import closing, suppress
 import json
+import os
 import time
 
 import pytest
@@ -225,10 +226,13 @@ def test_warm_rescan_executes_zero_per_file_sqlite_queries(tmp_path):
     repo.mkdir()
     logs = (tmp_path / "logs").resolve()
     logs.mkdir()
+    past = time.time() - 2.0
     for i in range(20):
-        (logs / f"f{i}.jsonl").write_text(
+        file_path = logs / f"f{i}.jsonl"
+        file_path.write_text(
             _codex_meta(str(repo), f"s{i}") + _codex_msg("user", f"m{i}", f"warmq_{i}"), encoding="utf-8"
         )
+        os.utime(file_path, (past, past))
 
     with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
         pid = store.create_project("WarmProj", [str(repo)])
@@ -255,3 +259,58 @@ def test_warm_rescan_executes_zero_per_file_sqlite_queries(tmp_path):
             "SELECT source_id, state FROM checkpoints",
             "SELECT source_id FROM diagnostics WHERE detail=?",
         ]
+
+
+def test_same_size_same_mtime_rewrite_within_racy_window_quarantines(tmp_path):
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    racy_log = (tmp_path / "racy.jsonl").resolve()
+    settled_log = (tmp_path / "settled.jsonl").resolve()
+
+    def _line(text: str) -> bytes:
+        return _codex_msg("user", "", text).encode("utf-8")
+
+    racy_log.write_bytes(_line("不要复活这条记录"))
+    settled_log.write_text(
+        _codex_meta(str(repo), "settled") + _codex_msg("user", "sm1", "settled_msg"), encoding="utf-8"
+    )
+
+    with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
+        pid = store.create_project("RacyProj", [str(repo)])
+        racy_src = Source("codex", str(racy_log), pid)
+        settled_src = Source("codex", str(settled_log), pid)
+        col = Collector(store, [racy_src, settled_src])
+        col.scan_once()
+
+        racy_key = Collector.key(racy_src, racy_log)
+        settled_key = Collector.key(settled_src, settled_log)
+        mid = store.search_context(pid, "记录")["items"][0]["id"]
+        store.delete_messages(pid, [mid])
+
+        # Rewrite and scan immediately so mtime falls inside the racily-clean window.
+        racy_log.write_bytes(_line("不要复活这条记录") + _line("新记录"))
+        col.scan_once()
+        cp = store.checkpoint(racy_key)
+        assert cp.get("mtime_racy") is True
+        orig_mtime = racy_log.stat().st_mtime_ns
+
+        # Same-size rewrite pinned to the exact same mtime_ns reproduces Windows NTFS same-tick writes.
+        second = _line("新记录") + _line("不要复活这条记录")
+        assert len(second) == racy_log.stat().st_size
+        racy_log.write_bytes(second)
+        os.utime(racy_log, ns=(orig_mtime, orig_mtime))
+        col.scan_once()
+
+        assert "quarantined" in [r["status"] for r in store.status()["sources"]]
+        assert store.search_context(pid, "复活")["items"] == []
+
+        # Verify a non-rewritten file clears mtime_racy once its mtime ages past the window.
+        now_ns = time.time_ns()
+        os.utime(settled_log, ns=(now_ns, now_ns))
+        col.scan_once()
+        assert store.checkpoint(settled_key).get("mtime_racy") is True
+        past = time.time() - 2.0
+        os.utime(settled_log, (past, past))
+        col.scan_once()
+        assert "mtime_racy" not in store.checkpoint(settled_key)
+
