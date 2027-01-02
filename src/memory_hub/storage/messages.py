@@ -5,7 +5,8 @@ import json
 
 from ..common import utcnow
 from ..retrieval.labels import session_title
-from ..retrieval.text import tokens
+from ..retrieval.text import event_time, tokens
+from .fts_meta import ROLE_CODES
 from .sanitize import sanitize
 from .values import sanitize_value
 
@@ -96,9 +97,10 @@ class Messages:
                     "UPDATE messages SET text=?,evidence=?,revision=revision+1,collected_at=? WHERE id=?",
                     (text, encoded, now, mid),
                 )
+                msg_seq = old["seq"]
                 self.delete_fts(mid)
             else:
-                self.store.db.execute(
+                inserted = self.store.db.execute(
                     "INSERT INTO messages(id,project_id,session_id,native_key,role,text,timestamp,"
                     "collected_at,source,position,evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (
@@ -115,7 +117,36 @@ class Messages:
                         encoded,
                     ),
                 )
-            self._index_body(mid, text)
+                msg_seq = inserted.lastrowid
+            if tx is not None:
+                proj_rowids = tx.setdefault("project_rowids", {})
+                project_rowid = proj_rowids.get(project_id)
+                if project_rowid is None:
+                    project_rowid = self.store.db.execute(
+                        "SELECT rowid FROM projects WHERE id=?", (project_id,)
+                    ).fetchone()[0]
+                    proj_rowids[project_id] = project_rowid
+                sess_rowids = tx.setdefault("session_rowids", {})
+                session_rowid = sess_rowids.get(sid)
+                if session_rowid is None:
+                    session_rowid = self.store.db.execute(
+                        "SELECT rowid FROM sessions WHERE id=?", (sid,)
+                    ).fetchone()[0]
+                    sess_rowids[sid] = session_rowid
+            else:
+                project_rowid = self.store.db.execute(
+                    "SELECT rowid FROM projects WHERE id=?", (project_id,)
+                ).fetchone()[0]
+                session_rowid = self.store.db.execute(
+                    "SELECT rowid FROM sessions WHERE id=?", (sid,)
+                ).fetchone()[0]
+            ts_value = old["timestamp"] if old else (timestamp or now)
+            role_value = old["role"] if old else role
+            self._index_body(
+                mid,
+                text,
+                meta=(msg_seq, project_rowid, session_rowid, ROLE_CODES.get(role_value, 2), event_time(ts_value, now)),
+            )
             if tx is not None:
                 sess_proj = tx.setdefault("session_project", {})
                 user_titled = tx.setdefault("user_titled", set())
@@ -273,15 +304,34 @@ class Messages:
             )
             self.store.db.execute("DELETE FROM message_chunks WHERE message_id=?", (message_id,))
 
-    def _index_body(self, message_id: str, text: str) -> None:
+    def _index_body(self, message_id: str, text: str, *, meta=None) -> None:
         db = self.store.db
+        write_meta = bool(getattr(self.store.database, "has_fts_meta", True))
+        if write_meta and meta is None:
+            row = db.execute(
+                "SELECT m.seq, p.rowid, s.rowid, "
+                "CASE m.role WHEN 'user' THEN 0 WHEN 'assistant' THEN 1 ELSE 2 END, "
+                "event_time(m.timestamp, m.collected_at) "
+                "FROM messages m JOIN projects p ON p.id=m.project_id "
+                "JOIN sessions s ON s.id=m.session_id WHERE m.id=?",
+                (message_id,),
+            ).fetchone()
+            meta = tuple(row) if row is not None else None
         for chunk, start in enumerate(range(0, max(1, len(text)), 1024)):
             body = " ".join(tokens(text[max(0, start - 64):start + 1024]))
             row = db.execute("INSERT INTO message_fts VALUES(?,?,?)", (message_id, chunk, body))
+            fts_rowid = row.lastrowid
             db.execute(
                 "INSERT INTO message_chunks(fts_rowid,message_id,chunk) VALUES(?,?,?)",
-                (row.lastrowid, message_id, chunk),
+                (fts_rowid, message_id, chunk),
             )
+            if write_meta and meta is not None:
+                db.execute(
+                    "INSERT OR REPLACE INTO fts_meta("
+                    "fts_rowid,msg_seq,project_rowid,session_rowid,role_code,event_ts"
+                    ") VALUES(?,?,?,?,?,?)",
+                    (fts_rowid, *meta),
+                )
 
     def index(self, message_id: str, text: str) -> None:
         with self.store.transaction():

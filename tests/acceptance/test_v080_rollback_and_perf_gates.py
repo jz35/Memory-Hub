@@ -102,7 +102,7 @@ def test_rollback_drills_for_scheduler_handoff_and_v22_db(tmp_path, monkeypatch)
             assert old.db.execute("PRAGMA user_version").fetchone()[0] == 22
 
     with closing(HubStore(v22_path)) as upgraded:
-        assert upgraded.db.execute("PRAGMA user_version").fetchone()[0] == 23
+        assert upgraded.db.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
         assert upgraded.get_handoff(old_hid, project_id=old_pid)["summary"] == "Old body"
     assert list(tmp_path.glob("pre-v23-*.sqlite3"))
 
