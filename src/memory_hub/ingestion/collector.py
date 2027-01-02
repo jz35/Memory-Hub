@@ -77,7 +77,9 @@ class Collector:
         self._root_resolve_cache: dict[str, Path] = {}
 
     def _capture_adapter_for(self, source):
-        if not self.use_adapter_registry or self.registry is None:
+        if self.registry is None:
+            return None
+        if not self.use_adapter_registry and source.tool != "antigravity":
             return None
         return self.registry.resolve_capture_for_source(source.tool, source.custom_spec)
 
@@ -357,6 +359,11 @@ class Collector:
                 yield path
             return
         if source.tool == "antigravity":
+            self._diagnostic(
+                source, root, "error",
+                "Antigravity 采集需要统一适配器注册表。",
+                code="adapter_unavailable",
+            )
             return
         for path in root.rglob("*"):
             if self.stop.is_set():
@@ -657,6 +664,11 @@ class Collector:
         if adapter is not None:
             return self._sync_via_adapter(adapter, source, path, cp_cache=cp_cache)
         if source.tool == "antigravity":
+            self._diagnostic(
+                source, path, "error",
+                "Antigravity 采集需要统一适配器注册表。",
+                code="adapter_unavailable",
+            )
             return False
         physical, compressed = self._physical_log(source, path)
         if not physical.is_file():
