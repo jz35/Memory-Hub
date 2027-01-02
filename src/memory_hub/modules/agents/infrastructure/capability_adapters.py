@@ -74,7 +74,7 @@ class RunnerExecuteAdapter:
     def cancel(self, run_id: str) -> None:
         with self._lock:
             run = self._active.get(run_id)
-        if run is not None:
+        if run is not None and hasattr(self._runner, "interrupt"):
             self._runner.interrupt(run)
 
 
