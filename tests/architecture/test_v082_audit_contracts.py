@@ -67,3 +67,36 @@ def test_audit_collect_loc_and_duplication_contracts():
     for key in ("python", "frontend", "combined"):
         pct = dup[key]["duplication_pct"]
         assert 0.0 <= pct <= 100.0, f"Out-of-range duplication for {key}: {pct}"
+
+
+def test_p3_zero_legacy_capture_paths_and_broken_discovery_cycle():
+    collector_text = (REPO_ROOT / "src" / "memory_hub" / "ingestion" / "collector.py").read_text(
+        encoding="utf-8"
+    )
+    for forbidden in (
+        "use_adapter_registry",
+        "targeted_scheduling",
+        "def _snapshot(",
+        "def _sync_via_adapter(",
+        'source.tool == "codex"',
+        'source.tool == "claude"',
+        'source.tool == "cursor"',
+        'source.tool == "antigravity"',
+        "source.tool == 'codex'",
+        "source.tool == 'claude'",
+        "source.tool == 'cursor'",
+        "source.tool == 'antigravity'",
+    ):
+        assert forbidden not in collector_text, f"Legacy capture path/branch remains in collector.py: {forbidden}"
+
+    mod = _load_audit_module()
+    loc = mod.collect_production_loc(REPO_ROOT)
+    py_files = [item["path"] for item in loc["backend"]]
+    fe_files = [item["path"] for item in loc["frontend"]]
+    graph = mod.analyze_static_graph(REPO_ROOT, py_files, fe_files)
+    cycles = graph["python"]["file_cycles"]
+    assert len(cycles) <= 1, f"Expected at most 1 remaining file cycle after P3, got: {cycles}"
+    for cycle in cycles:
+        assert not any("ingestion/discovery.py" in path or "/modules/" in path for path in cycle), (
+            f"Discovery/modules import cycle returned: {cycle}"
+        )
