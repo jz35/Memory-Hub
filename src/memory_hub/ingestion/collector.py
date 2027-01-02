@@ -224,6 +224,8 @@ class Collector:
                     for src, root in self._match_sources_for_path(path, sources, root_cache)
                     if f"{src.tool}:{root}" == item.source_key
                 ]
+                if not matches:
+                    self.scheduler.drop_source(item.source_key)
                 for source, root in matches:
                     root_key = (
                         self.key(source, root)
@@ -401,6 +403,32 @@ class Collector:
             if (f'{allowed.stat().st_dev}:{allowed.stat().st_ino}' != source.root_identity
                     or not path.resolve().is_relative_to(allowed) or path.is_symlink()):
                 raise ValueError('discovered source left its authorized root')
+
+    def _drop_source_backlog(self, source) -> None:
+        self.scheduler.drop_source(f"{source.tool}:{self._resolve_root(source.path)}")
+        if source.authorized_root:
+            auth_key = f"{source.tool}:{self._resolve_root(source.authorized_root)}"
+            self.scheduler.drop_source(auth_key)
+
+    def _commit_authorized(self, source, path) -> tuple[bool, str]:
+        if source.project_id:
+            row = self.store.db.execute(
+                "SELECT enabled FROM projects WHERE id=?", (source.project_id,)
+            ).fetchone()
+            if row is None or row[0] != 1:
+                return False, "paused"
+        if source.authorized_root:
+            try:
+                self.check_boundary(source, path)
+            except (ValueError, OSError):
+                return False, "revoked"
+            if not self.store.db.execute(
+                "SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id "
+                "WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1",
+                (source.project_id, source.tool, source.authorized_root, source.root_identity),
+            ).fetchone():
+                return False, "revoked"
+        return True, ""
 
     @staticmethod
     def key(source, path):
@@ -581,14 +609,12 @@ class Collector:
         unknown_format = [d for d in batch.diagnostics if d.get("code") == "unknown_format"]
 
         with self.store.transaction():
-            if source.custom_spec:
-                self.check_boundary(source, path)
-                if not self.store.db.execute(
-                    "SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id "
-                    "WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1",
-                    (source.project_id, source.tool, source.authorized_root, source.root_identity),
-                ).fetchone():
-                    return False
+            ok, reason = self._commit_authorized(source, path)
+            if not ok:
+                if reason == "paused":
+                    self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                self._drop_source_backlog(source)
+                return False
             if is_antigravity and parent_id and hint.confidence == "exact":
                 self.store.note_session("antigravity", native_sid, kind="subagent", parent_session=parent_id)
             route_cache = {}
@@ -863,14 +889,12 @@ class Collector:
             return
         more = (not finished) and end - offset >= 512 * 1024
         with self.store.transaction():
-            if source.custom_spec:
-                self.check_boundary(source, path)
-                if not self.store.db.execute(
-                    'SELECT 1 FROM discovery_roots d JOIN projects p ON p.id=d.project_id '
-                    'WHERE d.project_id=? AND d.tool=? AND d.root=? AND d.identity=? AND d.enabled=1 AND p.enabled=1',
-                    (source.project_id, source.tool, source.authorized_root, source.root_identity),
-                ).fetchone():
-                    return
+            ok, reason = self._commit_authorized(source, path)
+            if not ok:
+                if reason == "paused":
+                    self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                self._drop_source_backlog(source)
+                return False
             route_cache = {}
             for event, start, ctx in events:
                 self._save(

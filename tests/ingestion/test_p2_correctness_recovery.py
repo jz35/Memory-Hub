@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import closing, suppress
 import json
+from pathlib import Path
 import time
 
 from memory_hub.ingestion import collector as collector_mod
@@ -210,3 +211,106 @@ async def test_watcher_backoff_is_rate_limited_on_repeated_failures(tmp_path, mo
     gap2 = attempt_times[2] - attempt_times[1]
     assert gap1 >= 0.06, f"First retry too tight: {gap1:.3f}s"
     assert gap2 >= 0.12, f"Second retry did not back off: gap1={gap1:.3f}s gap2={gap2:.3f}s"
+
+
+def test_pause_mid_batch_aborts_commit_without_advancing_checkpoint(tmp_path):
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    logs = (tmp_path / "codex_logs").resolve()
+    logs.mkdir()
+    log_file = logs / "s1.jsonl"
+    log_file.write_text(
+        _codex_meta(str(repo), "s1") + _codex_msg("user", "m0", "pause_mid_batch_p2", 1),
+        encoding="utf-8",
+    )
+
+    with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
+        pid = store.create_project("PauseProj", [str(repo)])
+        col = Collector(store, [Source("codex", str(logs), pid)], targeted_scheduling=True)
+        adapter = col.registry.get_capture("codex")
+        orig_read = adapter.read
+
+        def _pause_during_read(*args, **kwargs):
+            batch = orig_read(*args, **kwargs)
+            store.pause(pid, True)
+            return batch
+
+        adapter.read = _pause_during_read
+        col.scan_once()
+
+        # Zero messages persisted and checkpoint NOT advanced.
+        assert store.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid,)).fetchone()[0] == 0
+        key = col.key(Source("codex", str(logs), pid), log_file)
+        assert store.checkpoint(key) == {}
+        diag = store.db.execute("SELECT status FROM diagnostics WHERE source_id=?", (key,)).fetchone()
+        assert diag is not None and diag["status"] == "paused"
+
+        # Restore adapter & resume project -> next scan ingests cleanly once.
+        adapter.read = orig_read
+        store.pause(pid, False)
+        col.scan_once()
+        assert store.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid,)).fetchone()[0] == 1
+
+
+def test_revocation_mid_backlog_purges_scheduler_and_blocks_commit(tmp_path):
+    from memory_hub.ingestion.discovery import DiscoveryManager
+
+    repo = (tmp_path / "repo").resolve()
+    repo.mkdir()
+    logs = (tmp_path / "codex_logs").resolve()
+    logs.mkdir()
+    files = []
+    for i in range(3):
+        fp = logs / f"s{i}.jsonl"
+        fp.write_text(
+            _codex_meta(str(repo), f"s{i}") + _codex_msg("user", f"m{i}", f"revoke_msg_{i}", i + 1),
+            encoding="utf-8",
+        )
+        files.append(fp)
+
+    with closing(HubStore(tmp_path / "hub.sqlite3")) as store:
+        pid = store.create_project("RevokeProj", [str(repo)])
+        discovery = DiscoveryManager(store)
+        reg = discovery.register(pid, "codex", str(logs), include_history=True)
+        col = Collector(store, [], discovery=discovery, targeted_scheduling=True)
+
+        # Enqueue all 3 discovered paths under the shared root source_key into TargetedScheduler backlog.
+        discovered = discovery.sources()
+        assert discovered
+        shared_key = f"codex:{logs.resolve()}"
+        col.scheduler.enqueue(str(files[0].resolve()), shared_key, str(logs), priority="live")
+        col.scheduler.enqueue(str(files[1].resolve()), shared_key, str(logs), priority="live")
+        col.scheduler.enqueue(str(files[2].resolve()), shared_key, str(logs), priority="backfill")
+        assert col.scheduler.stats()["total_queued"] == 3
+
+        # Revoke root mid-backlog before sync_targeted runs.
+        store.db.execute("UPDATE discovery_roots SET enabled=0 WHERE id=?", (reg["id"],))
+        col.sync_targeted(max_files=1)
+
+        assert col.scheduler.stats()["total_queued"] == 0
+        assert store.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid,)).fetchone()[0] == 0
+
+        # Also test mid-read revocation after adapter.read() returns events.
+        store.db.execute("UPDATE discovery_roots SET enabled=1 WHERE id=?", (reg["id"],))
+        src_list = discovery.sources()
+        assert src_list
+        target_src = src_list[0]
+        adapter = col.registry.get_capture("codex")
+        orig_read = adapter.read
+
+        def _revoke_during_read(*args, **kwargs):
+            batch = orig_read(*args, **kwargs)
+            store.db.execute("UPDATE discovery_roots SET enabled=0 WHERE id=?", (reg["id"],))
+            return batch
+
+        adapter.read = _revoke_during_read
+        col._sync(target_src, Path(target_src.path))
+        assert store.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid,)).fetchone()[0] == 0
+        key = col.key(target_src, Path(target_src.path))
+        assert store.checkpoint(key) == {}
+
+        # Re-enable root -> next scan ingests all 3 files cleanly once.
+        adapter.read = orig_read
+        store.db.execute("UPDATE discovery_roots SET enabled=1 WHERE id=?", (reg["id"],))
+        col.scan_once()
+        assert store.db.execute("SELECT count(*) FROM messages WHERE project_id=?", (pid,)).fetchone()[0] == 3

@@ -210,6 +210,20 @@ class TargetedScheduler:
                 return True
             return False
 
+    def drop_source(self, source_key: str) -> int:
+        """Remove all queued and pending-requeue entries for a paused or revoked source."""
+        removed = 0
+        with self._lock:
+            for lane in (self._live, self._backfill):
+                for key in [k for k, item in lane.items() if item.source_key == source_key]:
+                    dropped = lane.pop(key)
+                    self._queued_bytes = max(0, self._queued_bytes - dropped.est_bytes)
+                    removed += 1
+            for key in [k for k, (item, _root) in self._requeue_after_flight.items() if item.source_key == source_key]:
+                self._requeue_after_flight.pop(key, None)
+                removed += 1
+        return removed
+
     def mark_root_rescan(self, root: str) -> None:
         with self._lock:
             if root:
