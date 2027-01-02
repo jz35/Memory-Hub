@@ -11,6 +11,13 @@ import pytest
 
 from memory_hub.ingestion.collector import Collector
 from memory_hub.models import Source
+from memory_hub.storage.database import (
+    BULK_CACHE_SIZE_KIB,
+    BULK_WAL_AUTOCHECKPOINT,
+    DEFAULT_BUSY_TIMEOUT_MS,
+    DEFAULT_CACHE_SIZE_KIB,
+    DEFAULT_WAL_AUTOCHECKPOINT,
+)
 from memory_hub.storage.store import HubStore
 
 
@@ -267,10 +274,13 @@ def test_bulk_scan_mode_activates_and_restores_pragmas_on_completion_and_stop(tm
         col.scan_once()
 
         assert [t[0] for t in transitions] == [True, False]
-        assert flush_pragmas[0] == (-32000, 10000)
-        assert flush_pragmas[1] == (-65536, 32768)
-        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -32000
-        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10000
+        assert flush_pragmas[0] == (DEFAULT_CACHE_SIZE_KIB, DEFAULT_WAL_AUTOCHECKPOINT)
+        assert flush_pragmas[1] == (BULK_CACHE_SIZE_KIB, BULK_WAL_AUTOCHECKPOINT)
+        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == DEFAULT_CACHE_SIZE_KIB
+        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == DEFAULT_WAL_AUTOCHECKPOINT
+        assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == DEFAULT_BUSY_TIMEOUT_MS
+        wal_path = (tmp_path / "bulk.sqlite3").with_name("bulk.sqlite3-wal")
+        assert not wal_path.exists() or wal_path.stat().st_size == 0
         assert store.db.execute("SELECT count(*) FROM messages").fetchone()[0] == 70
         for i in (0, 24, 25, 34):
             assert store.search_context(pid, f"bulk_mode_p6_{i}_1")["items"]
@@ -291,16 +301,17 @@ def test_bulk_scan_mode_activates_and_restores_pragmas_on_completion_and_stop(tm
             nonlocal flushes
             flushes += 1
             if flushes == 2:
-                assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -65536
-                assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 32768
+                assert store.db.execute("PRAGMA cache_size").fetchone()[0] == BULK_CACHE_SIZE_KIB
+                assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == BULK_WAL_AUTOCHECKPOINT
                 raise RuntimeError("boom on batch 2")
             return real_flush(prepared_batch, cp_cache=cp_cache)
 
         col._flush_prepared_batch = _raise_on_second
         with pytest.raises(RuntimeError, match="boom on batch 2"):
             col.scan_once()
-        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -32000
-        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10000
+        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == DEFAULT_CACHE_SIZE_KIB
+        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == DEFAULT_WAL_AUTOCHECKPOINT
+        assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == DEFAULT_BUSY_TIMEOUT_MS
 
     # Stop signal after batch #1 must also restore default pragmas via finally.
     with closing(HubStore(tmp_path / "bulk_stop.sqlite3")) as store:
@@ -314,11 +325,12 @@ def test_bulk_scan_mode_activates_and_restores_pragmas_on_completion_and_stop(tm
             flushes += 1
             res = real_flush(prepared_batch, cp_cache=cp_cache)
             if flushes == 2:
-                assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -65536
+                assert store.db.execute("PRAGMA cache_size").fetchone()[0] == BULK_CACHE_SIZE_KIB
                 col.stop.set()
             return res
 
         col._flush_prepared_batch = _stop_on_second
         col.scan_once()
-        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == -32000
-        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == 10000
+        assert store.db.execute("PRAGMA cache_size").fetchone()[0] == DEFAULT_CACHE_SIZE_KIB
+        assert store.db.execute("PRAGMA wal_autocheckpoint").fetchone()[0] == DEFAULT_WAL_AUTOCHECKPOINT
+        assert store.db.execute("PRAGMA busy_timeout").fetchone()[0] == DEFAULT_BUSY_TIMEOUT_MS

@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 from dataclasses import replace
 from fnmatch import fnmatch
+import gc
 import hashlib
 import inspect
 import json
@@ -452,12 +453,15 @@ class Collector:
                 prepared_batch.clear()
             return more
         finally:
+            prepared_batch.clear()
+            cp_cache.clear()
+            self._scan_stat_cache.clear()
+            self._missing_diag_keys = None
             if bulk_mode:
                 db_obj = getattr(self.store, "database", None)
                 if db_obj is not None and hasattr(db_obj, "set_bulk_import_mode"):
                     db_obj.set_bulk_import_mode(False)
-            self._scan_stat_cache.clear()
-            self._missing_diag_keys = None
+                gc.collect()
 
     def _iter_logs(self, source, root, archive):
         if root.is_file() or archive is not None:
@@ -931,9 +935,11 @@ class Collector:
         more = False
         failed_diags: list[tuple] = []
         with self.store.transaction():
-            for item in prepared_batch:
+            for idx in range(len(prepared_batch)):
                 if self.stop.is_set():
                     break
+                item = prepared_batch[idx]
+                prepared_batch[idx] = None
                 pending_mark = len(self.store.database._pending_fts)
                 self.store.db.execute("SAVEPOINT p6_file")
                 try:

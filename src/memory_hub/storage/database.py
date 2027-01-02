@@ -46,10 +46,12 @@ CREATE TABLE IF NOT EXISTS auto_projects(project_id TEXT PRIMARY KEY REFERENCES 
 """
 
 
-DEFAULT_CACHE_SIZE_KIB = -32000
+DEFAULT_CACHE_SIZE_KIB = -16000
 DEFAULT_WAL_AUTOCHECKPOINT = 10000
+DEFAULT_BUSY_TIMEOUT_MS = 5000
 BULK_CACHE_SIZE_KIB = -65536
 BULK_WAL_AUTOCHECKPOINT = 32768
+TRUNCATE_BUSY_TIMEOUT_MS = 50
 
 
 class Database:
@@ -65,7 +67,12 @@ class Database:
         self._local_device_registered = False
         self._sync_store = None
         self.owner = None
-        self.db = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False, timeout=5)
+        self.db = sqlite3.connect(
+            self.path,
+            isolation_level=None,
+            check_same_thread=False,
+            timeout=DEFAULT_BUSY_TIMEOUT_MS / 1000,
+        )
         register(self.db)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("event_time", 2, event_time, deterministic=True)
@@ -105,6 +112,11 @@ class Database:
                 if self.depth == 0:
                     with suppress(sqlite3.OperationalError):
                         self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                        self.db.execute(f"PRAGMA busy_timeout={TRUNCATE_BUSY_TIMEOUT_MS}")
+                        try:
+                            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                        finally:
+                            self.db.execute(f"PRAGMA busy_timeout={DEFAULT_BUSY_TIMEOUT_MS}")
                 self.db.execute("PRAGMA shrink_memory")
 
     @property
