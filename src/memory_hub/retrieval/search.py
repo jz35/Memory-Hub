@@ -506,6 +506,8 @@ class Search:
     def uncached_ranked_hits(
         self, expr, project_id, snapshot, topic_id, tools, since, until, roles, include_archived=True
     ):
+        if self.store.database._pending_fts:
+            self.store.database.flush_pending_fts()
         sql, args, excluded_srows = self.build_query(
             expr, project_id, snapshot, topic_id, tools, since, until, roles, include_archived
         )
@@ -518,6 +520,8 @@ class Search:
 
     def decompose(self, project_id, query, *, limit=10) -> dict:
         """Execute the production search pipeline with per-stage timing and EXPLAIN QUERY PLAN."""
+        if self.store.database._pending_fts:
+            self.store.database.flush_pending_fts()
         self.store._search_cache = None
         t_total0 = time.perf_counter()
         and_expr = and_expression(query)
@@ -612,6 +616,8 @@ class Search:
         chunk_map = {}
         long_rows = [row for row in rows if len(row["text"]) > 1024]
         if long_rows:
+            if self.store.database._pending_fts:
+                self.store.database.flush_pending_fts()
             needed = _expr_terms(expr)
             require_all = " AND " in expr
             slots = ",".join("?" for _ in long_rows)

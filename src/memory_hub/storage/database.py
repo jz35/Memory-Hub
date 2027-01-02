@@ -1,6 +1,6 @@
 """The one connection, lock and transaction for a local hub database."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 import sqlite3
 
@@ -46,6 +46,14 @@ CREATE TABLE IF NOT EXISTS auto_projects(project_id TEXT PRIMARY KEY REFERENCES 
 """
 
 
+DEFAULT_CACHE_SIZE_KIB = -32000
+DEFAULT_WAL_AUTOCHECKPOINT = 10000
+DEFAULT_BUSY_TIMEOUT_MS = 5000
+BULK_CACHE_SIZE_KIB = -65536
+BULK_WAL_AUTOCHECKPOINT = 32768
+TRUNCATE_BUSY_TIMEOUT_MS = 50
+
+
 class Database:
     def __init__(self, path):
         self.path = Path(path)
@@ -54,11 +62,17 @@ class Database:
         self.depth = 0
         self.tx_cache = None
         self.after_commit = set()
+        self._pending_fts: list[tuple[str, str, tuple | None]] = []
         self._local_device_id = None
         self._local_device_registered = False
         self._sync_store = None
         self.owner = None
-        self.db = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False, timeout=5)
+        self.db = sqlite3.connect(
+            self.path,
+            isolation_level=None,
+            check_same_thread=False,
+            timeout=DEFAULT_BUSY_TIMEOUT_MS / 1000,
+        )
         register(self.db)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("event_time", 2, event_time, deterministic=True)
@@ -66,9 +80,9 @@ class Database:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("PRAGMA temp_store=MEMORY")
-        self.db.execute("PRAGMA cache_size=-32000")
+        self.db.execute(f"PRAGMA cache_size={DEFAULT_CACHE_SIZE_KIB}")
         self.db.execute("PRAGMA mmap_size=268435456")
-        self.db.execute("PRAGMA wal_autocheckpoint=10000")
+        self.db.execute(f"PRAGMA wal_autocheckpoint={DEFAULT_WAL_AUTOCHECKPOINT}")
         try:
             migrate(self.db, self.path, SCHEMA)
             # Additive index also applies to existing v6 stores, without a schema-version change.
@@ -85,6 +99,25 @@ class Database:
 
     def close(self):
         self.db.close()
+
+    def set_bulk_import_mode(self, enabled: bool) -> None:
+        with self.lock:
+            if enabled:
+                self.db.execute(f"PRAGMA cache_size={BULK_CACHE_SIZE_KIB}")
+                self.db.execute(f"PRAGMA wal_autocheckpoint={BULK_WAL_AUTOCHECKPOINT}")
+                return
+            with suppress(sqlite3.ProgrammingError):
+                self.db.execute(f"PRAGMA cache_size={DEFAULT_CACHE_SIZE_KIB}")
+                self.db.execute(f"PRAGMA wal_autocheckpoint={DEFAULT_WAL_AUTOCHECKPOINT}")
+                if self.depth == 0:
+                    with suppress(sqlite3.OperationalError):
+                        self.db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                        self.db.execute(f"PRAGMA busy_timeout={TRUNCATE_BUSY_TIMEOUT_MS}")
+                        try:
+                            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                        finally:
+                            self.db.execute(f"PRAGMA busy_timeout={DEFAULT_BUSY_TIMEOUT_MS}")
+                self.db.execute("PRAGMA shrink_memory")
 
     @property
     def local_device_id(self) -> str:
@@ -111,6 +144,21 @@ class Database:
         if self.tx_cache is not None:
             self.tx_cache.clear()
 
+    def enqueue_fts(self, message_id: str, text: str, meta=None) -> None:
+        self._pending_fts.append((message_id, text, meta))
+
+    def remove_pending_fts(self, message_id: str) -> None:
+        if self._pending_fts:
+            self._pending_fts = [item for item in self._pending_fts if item[0] != message_id]
+
+    def truncate_pending_fts(self, mark: int) -> None:
+        del self._pending_fts[mark:]
+
+    def flush_pending_fts(self) -> None:
+        if self._pending_fts and self.owner is not None:
+            items, self._pending_fts = self._pending_fts, []
+            self.owner.messages._flush_fts_batch(items)
+
     @contextmanager
     def transaction(self):
         with self.lock:
@@ -122,9 +170,11 @@ class Database:
             try:
                 yield
                 if outer:
+                    self.flush_pending_fts()
                     self.db.execute("COMMIT")
             except BaseException:
                 if outer:
+                    self._pending_fts.clear()
                     # The cached identity survives a rollback, but its first
                     # device registration may have been rolled back with it.
                     self._local_device_registered = False

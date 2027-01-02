@@ -296,6 +296,7 @@ class Messages:
         return pinned
 
     def delete_fts(self, message_id: str) -> None:
+        self.store.database.remove_pending_fts(message_id)
         with self.store.transaction():
             self.store.db.execute(
                 "DELETE FROM message_fts WHERE rowid IN ("
@@ -304,34 +305,48 @@ class Messages:
             )
             self.store.db.execute("DELETE FROM message_chunks WHERE message_id=?", (message_id,))
 
-    def _index_body(self, message_id: str, text: str, *, meta=None) -> None:
+    def _flush_fts_batch(self, items: list[tuple[str, str, tuple | None]]) -> None:
         db = self.store.db
         write_meta = bool(getattr(self.store.database, "has_fts_meta", True))
-        if write_meta and meta is None:
-            row = db.execute(
-                "SELECT m.seq, p.rowid, s.rowid, "
-                "CASE m.role WHEN 'user' THEN 0 WHEN 'assistant' THEN 1 ELSE 2 END, "
-                "event_time(m.timestamp, m.collected_at) "
-                "FROM messages m JOIN projects p ON p.id=m.project_id "
-                "JOIN sessions s ON s.id=m.session_id WHERE m.id=?",
-                (message_id,),
-            ).fetchone()
-            meta = tuple(row) if row is not None else None
-        for chunk, start in enumerate(range(0, max(1, len(text)), 1024)):
-            body = " ".join(tokens(text[max(0, start - 64):start + 1024]))
-            row = db.execute("INSERT INTO message_fts VALUES(?,?,?)", (message_id, chunk, body))
-            fts_rowid = row.lastrowid
-            db.execute(
+        chunk_rows: list[tuple[int, str, int]] = []
+        meta_rows: list[tuple] = []
+        # Insert all FTS5 rows consecutively with no intervening triggers or savepoints
+        # so FTS5 buffers them into a single merged segment instead of 1-row flushes.
+        for message_id, text, meta in items:
+            if write_meta and meta is None:
+                row = db.execute(
+                    "SELECT m.seq, p.rowid, s.rowid, "
+                    "CASE m.role WHEN 'user' THEN 0 WHEN 'assistant' THEN 1 ELSE 2 END, "
+                    "event_time(m.timestamp, m.collected_at) "
+                    "FROM messages m JOIN projects p ON p.id=m.project_id "
+                    "JOIN sessions s ON s.id=m.session_id WHERE m.id=?",
+                    (message_id,),
+                ).fetchone()
+                meta = tuple(row) if row is not None else None
+            for chunk, start in enumerate(range(0, max(1, len(text)), 1024)):
+                body = " ".join(tokens(text[max(0, start - 64):start + 1024]))
+                fts_rowid = db.execute("INSERT INTO message_fts VALUES(?,?,?)", (message_id, chunk, body)).lastrowid
+                chunk_rows.append((fts_rowid, message_id, chunk))
+                if write_meta and meta is not None:
+                    meta_rows.append((fts_rowid, *meta))
+        if chunk_rows:
+            db.executemany(
                 "INSERT INTO message_chunks(fts_rowid,message_id,chunk) VALUES(?,?,?)",
-                (fts_rowid, message_id, chunk),
+                chunk_rows,
             )
-            if write_meta and meta is not None:
-                db.execute(
-                    "INSERT OR REPLACE INTO fts_meta("
-                    "fts_rowid,msg_seq,project_rowid,session_rowid,role_code,event_ts"
-                    ") VALUES(?,?,?,?,?,?)",
-                    (fts_rowid, *meta),
-                )
+        if meta_rows:
+            db.executemany(
+                "INSERT OR REPLACE INTO fts_meta("
+                "fts_rowid,msg_seq,project_rowid,session_rowid,role_code,event_ts"
+                ") VALUES(?,?,?,?,?,?)",
+                meta_rows,
+            )
+
+    def _index_body(self, message_id: str, text: str, *, meta=None) -> None:
+        if self.store.database.depth > 0:
+            self.store.database.enqueue_fts(message_id, text, meta)
+        else:
+            self._flush_fts_batch([(message_id, text, meta)])
 
     def index(self, message_id: str, text: str) -> None:
         with self.store.transaction():

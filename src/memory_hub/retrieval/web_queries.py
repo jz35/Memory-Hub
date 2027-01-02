@@ -171,6 +171,8 @@ def conversations(store, params, *, page_size=30, prioritize_pins=True, allowed_
         where.append("s.tool=?")
         args.append(tool)
     if query:
+        if store.database._pending_fts:
+            store.database.flush_pending_fts()
         where.append("m.id IN (SELECT message_id FROM message_fts WHERE message_fts MATCH ?)")
         args.append(expression(query))
     if params.get("topic_id"):

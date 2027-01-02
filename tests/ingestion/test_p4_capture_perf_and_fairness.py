@@ -253,11 +253,12 @@ def test_warm_rescan_executes_zero_per_file_sqlite_queries(tmp_path):
         store.db = _SpyDB()
         col.scan_once()
         store.db = real_db
-        # Only 2 bulk prefetch queries + 2 per-source root diagnostic clears (0 per-file queries across 20 files).
-        assert len(queries) == 4, f"Expected 2 bulk + 2 per-source queries (0 per-file), got {len(queries)}: {queries}"
-        assert queries[:2] == [
+        # Only 3 bulk prefetch queries + 2 per-source root diagnostic clears (0 per-file queries across 20 files).
+        assert len(queries) == 5, f"Expected 3 bulk + 2 per-source queries (0 per-file), got {len(queries)}: {queries}"
+        assert queries[:3] == [
             "SELECT source_id, state FROM checkpoints",
             "SELECT source_id FROM diagnostics WHERE detail=?",
+            "SELECT id FROM projects WHERE enabled=1",
         ]
 
 

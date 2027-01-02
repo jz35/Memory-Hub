@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 from dataclasses import replace
 from fnmatch import fnmatch
+import gc
 import hashlib
 import inspect
 import json
@@ -32,6 +33,12 @@ MACOS_RESCAN_SECONDS = 10
 DEFAULT_HEALTHY_RESCAN_SECONDS = 300.0
 DEGRADED_RESCAN_SECONDS = 15.0
 RACY_MTIME_WINDOW_NS = 50_000_000
+SCAN_BATCH_MAX_FILES = 25
+SCAN_BATCH_MAX_EVENTS = 2500
+SCAN_BATCH_MAX_BYTES = 4 * 1024 * 1024
+BULK_SCAN_BATCH_MAX_FILES = 100
+BULK_SCAN_BATCH_MAX_EVENTS = 10000
+BULK_SCAN_BATCH_MAX_BYTES = 16 * 1024 * 1024
 _DEFAULT_WATCH_GLOBS = ("*.jsonl", "*.txt", "*.jsonl.zst")
 
 
@@ -355,6 +362,14 @@ class Collector:
                     "SELECT source_id FROM diagnostics WHERE detail=?", ("日志文件暂不可用。",)
                 )
             }
+            enabled_projects = {
+                row[0]
+                for row in self.store.db.execute("SELECT id FROM projects WHERE enabled=1")
+            }
+        prepared_batch: list[dict] = []
+        batch_events = 0
+        batch_bytes = 0
+        bulk_mode = False
         try:
             for source in sources:
                 if self.stop.is_set():
@@ -392,17 +407,62 @@ class Collector:
                         self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
                         break
                     try:
-                        more = bool(self._sync(source, path, cp_cache=cp_cache)) or more
+                        prepared = self._prepare_sync(
+                            source, path, cp_cache=cp_cache, enabled_projects=enabled_projects
+                        )
                     except FileNotFoundError:
                         self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                        continue
                     except Exception as exc:
                         if self.stop.is_set() and isinstance(exc, InterruptedError):
                             return False
                         self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+                        continue
+                    if prepared is None:
+                        continue
+                    if prepared["rewritten"] or prepared["refreshing"] or prepared["is_snapshot"]:
+                        if prepared_batch:
+                            more = self._flush_prepared_batch(prepared_batch, cp_cache=cp_cache) or more
+                            prepared_batch.clear()
+                            batch_events = 0
+                            batch_bytes = 0
+                        more = self._flush_prepared_batch([prepared], cp_cache=cp_cache) or more
+                        continue
+                    prepared_batch.append(prepared)
+                    batch_events += len(prepared["batch"].events)
+                    batch_bytes += prepared["est_bytes"]
+                    max_files = BULK_SCAN_BATCH_MAX_FILES if bulk_mode else SCAN_BATCH_MAX_FILES
+                    max_events = BULK_SCAN_BATCH_MAX_EVENTS if bulk_mode else SCAN_BATCH_MAX_EVENTS
+                    max_bytes = BULK_SCAN_BATCH_MAX_BYTES if bulk_mode else SCAN_BATCH_MAX_BYTES
+                    if (
+                        len(prepared_batch) >= max_files
+                        or batch_events >= max_events
+                        or batch_bytes >= max_bytes
+                    ):
+                        flushed_events = batch_events
+                        more = self._flush_prepared_batch(prepared_batch, cp_cache=cp_cache) or more
+                        prepared_batch.clear()
+                        batch_events = 0
+                        batch_bytes = 0
+                        if not bulk_mode and flushed_events > 0 and not self.stop.is_set():
+                            bulk_mode = True
+                            db_obj = getattr(self.store, "database", None)
+                            if db_obj is not None and hasattr(db_obj, "set_bulk_import_mode"):
+                                db_obj.set_bulk_import_mode(True)
+            if prepared_batch and not self.stop.is_set():
+                more = self._flush_prepared_batch(prepared_batch, cp_cache=cp_cache) or more
+                prepared_batch.clear()
             return more
         finally:
+            prepared_batch.clear()
+            cp_cache.clear()
             self._scan_stat_cache.clear()
             self._missing_diag_keys = None
+            if bulk_mode:
+                db_obj = getattr(self.store, "database", None)
+                if db_obj is not None and hasattr(db_obj, "set_bulk_import_mode"):
+                    db_obj.set_bulk_import_mode(False)
+                gc.collect()
 
     def _iter_logs(self, source, root, archive):
         if root.is_file() or archive is not None:
@@ -551,8 +611,8 @@ class Collector:
                 agent_label=session_ref.agent_label,
             )
 
-    def _sync(self, source, path, *, cp_cache=None):
-        """Unified capture sync path routing every registered agent through CaptureAdapter."""
+    def _prepare_sync(self, source, path, *, cp_cache=None, enabled_projects=None):
+        """Stage 1: non-transactional boundary checks, stat skip, read, and rewrite detection."""
         self.check_boundary(source, path)
         adapter = self._capture_adapter_for(source)
         if adapter is None:
@@ -561,7 +621,7 @@ class Collector:
                 f"采集适配器不可用: {source.tool}",
                 code="adapter_unavailable",
             )
-            return False
+            return None
 
         root = self._resolve_root(source.authorized_root or source.path)
         if root.is_file():
@@ -581,7 +641,7 @@ class Collector:
                     self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
                     if self._missing_diag_keys is not None:
                         self._missing_diag_keys.discard(key)
-                return False
+                return None
         quarantine_on_rewrite = bool(getattr(adapter, "quarantine_on_rewrite", False))
         if cp.get("quarantined"):
             detail = (
@@ -590,7 +650,7 @@ class Collector:
                 else "source rewrite after deletion needs explicit re-registration"
             )
             self._diagnostic(source, path, "quarantined", detail, key=key)
-            return False
+            return None
 
         ad_source = self._adapter_source(source, root)
         prepare_fn = getattr(adapter, "prepare_session", None)
@@ -645,13 +705,18 @@ class Collector:
                 self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
                 if self._missing_diag_keys is not None:
                     self._missing_diag_keys.discard(key)
-            return False
+            return None
 
-        if source.project_id and not any(
-            p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()
-        ):
-            self._diagnostic(source, path, "paused", "project paused or removed", key=key)
-            return False
+        if source.project_id:
+            if enabled_projects is not None:
+                proj_enabled = source.project_id in enabled_projects
+            else:
+                proj_enabled = any(
+                    p["id"] == source.project_id and p["enabled"] for p in self.store.list_projects()
+                )
+            if not proj_enabled:
+                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+                return None
 
         if not session_ref.native_session_id:
             session_ref = replace(session_ref, native_session_id=self.fallback_session(path))
@@ -664,7 +729,7 @@ class Collector:
         if parser_changed and cp.get("offset", 0):
             anchor = {"offset": cp["offset"], "hash": cp["prefix_hash"]}
         if anchor and not self._refresh_stable(source, key, cp, path, anchor):
-            return False
+            return None
 
         if is_snapshot and cp:
             with self.store.lock:
@@ -674,7 +739,7 @@ class Collector:
                 ).fetchone()
             if excluded:
                 self._diagnostic(source, path, "quarantined", "text snapshot changed after deletion")
-                return False
+                return None
 
         legacy_cp = checkpoint_from_legacy_dict(key, source.tool, cp) if cp else None
         if hasattr(adapter, "record_limit"):
@@ -695,7 +760,7 @@ class Collector:
                     source, path, "quarantined",
                     "自定义 JSONL 日志须增量追加，文件改写或替换已隔离。", key=key,
                 )
-                return False
+                return None
             sid = cp.get("session", session_ref.native_session_id)
             with self.store.lock:
                 excluded = self.store.db.execute(
@@ -709,11 +774,58 @@ class Collector:
                     source, path, "quarantined",
                     "rewritten source has deleted messages; inspect first", key=key,
                 )
-                return False
+                return None
             anchor = None
 
         if anchor and not self._refresh_stable(source, key, cp, path, anchor):
-            return False
+            return None
+
+        return {
+            "source": source,
+            "path": path,
+            "adapter": adapter,
+            "resolved_str": resolved_str,
+            "key": key,
+            "cp": cp,
+            "cp_fields": cp_fields,
+            "session_ref": session_ref,
+            "meta": meta,
+            "stat": stat,
+            "compressed": compressed,
+            "is_snapshot": is_snapshot,
+            "parser_changed": parser_changed,
+            "refreshing": refreshing,
+            "anchor": anchor,
+            "batch": batch,
+            "new_cp": new_cp,
+            "rewritten": rewritten,
+            "did_parser_change": did_parser_change,
+            "finished": finished,
+            "est_bytes": sum(len(ev.content) for ev in batch.events),
+        }
+
+    def _commit_prepared(self, prepared: dict, *, cp_cache=None) -> bool:
+        """Stage 2: commit one prepared file inside the caller's active write transaction."""
+        source = prepared["source"]
+        path = prepared["path"]
+        adapter = prepared["adapter"]
+        resolved_str = prepared["resolved_str"]
+        key = prepared["key"]
+        cp = prepared["cp"]
+        cp_fields = prepared["cp_fields"]
+        session_ref = prepared["session_ref"]
+        meta = prepared["meta"]
+        stat = prepared["stat"]
+        compressed = prepared["compressed"]
+        is_snapshot = prepared["is_snapshot"]
+        parser_changed = prepared["parser_changed"]
+        refreshing = prepared["refreshing"]
+        anchor = prepared["anchor"]
+        batch = prepared["batch"]
+        new_cp = prepared["new_cp"]
+        rewritten = prepared["rewritten"]
+        did_parser_change = prepared["did_parser_change"]
+        finished = prepared["finished"]
 
         oversized = [(d["offset"], d["context"]) for d in batch.diagnostics if d.get("code") == "oversized_record"]
         malformed = [d["offset"] for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
@@ -723,88 +835,138 @@ class Collector:
         tracks_malformed_counts = bool(getattr(adapter, "tracks_malformed_counts", False))
         warn_msg_fn = getattr(adapter, "malformed_warning_message", lambda _c="invalid_transcript": "已跳过无法解析的日志记录。")
 
-        with self.store.transaction():
-            ok, reason = self._commit_authorized(source, path)
-            if not ok:
-                if reason == "paused":
-                    self._diagnostic(source, path, "paused", "project paused or removed", key=key)
-                self._drop_source_backlog(source)
-                return False
-            self._persist_session_lineage(source.tool, session_ref, meta)
-            route_cache = {}
-            for ev in batch.events:
-                event = Event(
-                    role=ev.role,
-                    text=ev.content,
-                    native_id=ev.native_event_id,
-                    timestamp=ev.timestamp or "",
-                    session_id=ev.native_session_id,
-                    cwd=ev.cwd,
-                    parent_session_id=ev.parent_session_id,
-                    kind=ev.kind if ev.kind in ("main", "subagent", "guardian") else "main",
-                    agent_label=ev.agent_label,
-                    evidence=dict(ev.evidence),
-                )
-                self._save(
-                    source, path, event, ev.source_order, batch.candidate_checkpoint.generation,
-                    {"session": ev.native_session_id, "cwd": ev.cwd},
-                    repair_topics=refreshing or (is_snapshot and parser_changed),
-                    resolved_str=resolved_str, route_cache=route_cache, adapter=adapter,
-                )
-            if not route_oversized_to_malformed:
-                new_cp["skipped"] = self._save_skips(
-                    source, path, key, cp, oversized, uncertain_messages,
-                    rewritten or did_parser_change, adapter=adapter,
-                )
-                if tracks_malformed_counts:
-                    previous = {} if rewritten else cp.get("malformed", {})
-                    if malformed:
-                        previous = {
-                            "count": previous.get("count", 0) + len(malformed),
-                            "offsets": [*previous.get("offsets", []), *malformed][-16:],
-                        }
-                        self._diagnostic(
-                            source, path, "warning", warn_msg_fn("invalid_transcript"),
-                            key=f"malformed:{key}", code="invalid_transcript",
-                            skipped_count=previous["count"], skipped_offsets=previous["offsets"],
-                        )
-                    elif rewritten:
-                        self.store.ingest.clear_diagnostic(f"malformed:{key}")
-                    new_cp["malformed"] = previous
-                if new_cp.get("parser_refresh") and anchor:
-                    new_cp["refresh_anchor"] = anchor
-            elif unknown_format or malformed or oversized:
-                diag_list = (
-                    unknown_format
-                    or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
-                    or [d for d in batch.diagnostics if d.get("code") == "oversized_record"]
-                )
-                diag_code = diag_list[0].get("code", "unknown_format")
-                self._diagnostic(
-                    source, path, "warning", warn_msg_fn(diag_code),
-                    key=f"malformed:{key}", code=diag_code, skipped_count=len(diag_list),
-                )
-            if cp_fields:
-                new_cp.update(cp_fields)
-            if not compressed and finished:
-                new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
-                if abs(time.time_ns() - stat.st_mtime_ns) < RACY_MTIME_WINDOW_NS:
-                    new_cp["mtime_racy"] = True
-                else:
-                    new_cp.pop("mtime_racy", None)
-            self.store.save_checkpoint(key, new_cp)
-            caught_up_fn = getattr(adapter, "caught_up_detail", lambda _p: "")
-            detail = caught_up_fn(path)
-            if detail:
-                self._diagnostic(source, path, "caught_up", detail)
+        ok, reason = self._commit_authorized(source, path)
+        if not ok:
+            if reason == "paused":
+                self._diagnostic(source, path, "paused", "project paused or removed", key=key)
+            self._drop_source_backlog(source)
+            return False
+        self._persist_session_lineage(source.tool, session_ref, meta)
+        route_cache = {}
+        for ev in batch.events:
+            event = Event(
+                role=ev.role,
+                text=ev.content,
+                native_id=ev.native_event_id,
+                timestamp=ev.timestamp or "",
+                session_id=ev.native_session_id,
+                cwd=ev.cwd,
+                parent_session_id=ev.parent_session_id,
+                kind=ev.kind if ev.kind in ("main", "subagent", "guardian") else "main",
+                agent_label=ev.agent_label,
+                evidence=dict(ev.evidence),
+            )
+            self._save(
+                source, path, event, ev.source_order, batch.candidate_checkpoint.generation,
+                {"session": ev.native_session_id, "cwd": ev.cwd},
+                repair_topics=refreshing or (is_snapshot and parser_changed),
+                resolved_str=resolved_str, route_cache=route_cache, adapter=adapter,
+            )
+        if not route_oversized_to_malformed:
+            new_cp["skipped"] = self._save_skips(
+                source, path, key, cp, oversized, uncertain_messages,
+                rewritten or did_parser_change, adapter=adapter,
+            )
+            if tracks_malformed_counts:
+                previous = {} if rewritten else cp.get("malformed", {})
+                if malformed:
+                    previous = {
+                        "count": previous.get("count", 0) + len(malformed),
+                        "offsets": [*previous.get("offsets", []), *malformed][-16:],
+                    }
+                    self._diagnostic(
+                        source, path, "warning", warn_msg_fn("invalid_transcript"),
+                        key=f"malformed:{key}", code="invalid_transcript",
+                        skipped_count=previous["count"], skipped_offsets=previous["offsets"],
+                    )
+                elif rewritten:
+                    self.store.ingest.clear_diagnostic(f"malformed:{key}")
+                new_cp["malformed"] = previous
+            if new_cp.get("parser_refresh") and anchor:
+                new_cp["refresh_anchor"] = anchor
+        elif unknown_format or malformed or oversized:
+            diag_list = (
+                unknown_format
+                or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
+                or [d for d in batch.diagnostics if d.get("code") == "oversized_record"]
+            )
+            diag_code = diag_list[0].get("code", "unknown_format")
+            self._diagnostic(
+                source, path, "warning", warn_msg_fn(diag_code),
+                key=f"malformed:{key}", code=diag_code, skipped_count=len(diag_list),
+            )
+        if cp_fields:
+            new_cp.update(cp_fields)
+        if not compressed and finished:
+            new_cp.update(size=stat.st_size, mtime=stat.st_mtime_ns)
+            if abs(time.time_ns() - stat.st_mtime_ns) < RACY_MTIME_WINDOW_NS:
+                new_cp["mtime_racy"] = True
             else:
-                self._diagnostic(
-                    source, path,
-                    "caught_up" if finished else "backfilling" if batch.has_more else "pending",
-                    "" if finished else "waiting for complete records or next batch",
-                    key=key,
-                )
-        return batch.has_more
+                new_cp.pop("mtime_racy", None)
+        self.store.save_checkpoint(key, new_cp)
+        caught_up_fn = getattr(adapter, "caught_up_detail", lambda _p: "")
+        detail = caught_up_fn(path)
+        if detail:
+            self._diagnostic(source, path, "caught_up", detail)
+        else:
+            self._diagnostic(
+                source, path,
+                "caught_up" if finished else "backfilling" if batch.has_more else "pending",
+                "" if finished else "waiting for complete records or next batch",
+                key=key,
+            )
+        if cp_cache is not None:
+            cp_cache[key] = new_cp
+        return bool(batch.has_more)
+
+    def _flush_prepared_batch(self, prepared_batch: list[dict], *, cp_cache=None) -> bool:
+        """Commit one or more prepared files in a single outer transaction with per-file SAVEPOINT isolation."""
+        if not prepared_batch:
+            return False
+        if len(prepared_batch) == 1:
+            item = prepared_batch[0]
+            try:
+                with self.store.transaction():
+                    return self._commit_prepared(item, cp_cache=cp_cache)
+            except Exception as exc:
+                if self.stop.is_set() and isinstance(exc, InterruptedError):
+                    return False
+                self._diagnostic(item["source"], item["path"], "error", f"{type(exc).__name__}: {exc}")
+                return False
+        more = False
+        failed_diags: list[tuple] = []
+        with self.store.transaction():
+            for idx in range(len(prepared_batch)):
+                if self.stop.is_set():
+                    break
+                item = prepared_batch[idx]
+                prepared_batch[idx] = None
+                pending_mark = len(self.store.database._pending_fts)
+                self.store.db.execute("SAVEPOINT p6_file")
+                try:
+                    more = self._commit_prepared(item, cp_cache=cp_cache) or more
+                    self.store.db.execute("RELEASE SAVEPOINT p6_file")
+                except Exception as exc:
+                    if self.stop.is_set() and isinstance(exc, InterruptedError):
+                        raise
+                    self.store.db.execute("ROLLBACK TO SAVEPOINT p6_file")
+                    self.store.db.execute("RELEASE SAVEPOINT p6_file")
+                    self.store.database.truncate_pending_fts(pending_mark)
+                    self.store.database._local_device_registered = False
+                    self.store.topics._matcher_cache.clear()
+                    self.store.clear_tx_cache()
+                    failed_diags.append((item["source"], item["path"], exc))
+        for source, path, exc in failed_diags:
+            self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+        return more
+
+    def _sync(self, source, path, *, cp_cache=None):
+        """Unified capture sync path routing every registered agent through CaptureAdapter."""
+        prepared = self._prepare_sync(source, path, cp_cache=cp_cache)
+        if prepared is None:
+            return False
+        with self.store.transaction():
+            return self._commit_prepared(prepared, cp_cache=cp_cache)
 
     def _refresh_stable(self, source, key, checkpoint, path, anchor):
         if prefix_hash(path, anchor["offset"], self.stop) == anchor["hash"]:
