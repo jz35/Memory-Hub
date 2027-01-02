@@ -93,8 +93,7 @@ class Collector:
 
     @staticmethod
     def _adapter_source(source, root: Path) -> AdapterSource:
-        base = from_legacy_source(source)
-        return replace(base, path=str(root), source_id=f"{source.tool}:{root}")
+        return from_legacy_source(source, resolved_root=root)
 
     def _resolve_root(self, raw: str | Path) -> Path:
         key = str(raw)
@@ -491,7 +490,7 @@ class Collector:
         ad_source = self._adapter_source(source, root)
         prepare_fn = getattr(adapter, "prepare_session", None)
         if prepare_fn is not None:
-            session_ref, meta = prepare_fn(ad_source, path, cp)
+            session_ref, meta = prepare_fn(ad_source, path, cp, source_key=key)
         else:
             physical, compressed = self._physical_log(source, path)
             from ..modules.agents.public import SessionRef
@@ -500,7 +499,7 @@ class Collector:
                 agent_id=source.tool,
                 source_key=key,
                 path=str(path),
-                native_session_id=self.fallback_session(path),
+                native_session_id=str(cp.get("session") or "") if cp else self.fallback_session(path),
                 compressed=compressed,
                 physical_path=str(physical),
             )
@@ -544,6 +543,9 @@ class Collector:
         ):
             self._diagnostic(source, path, "paused", "project paused or removed", key=key)
             return False
+
+        if not session_ref.native_session_id:
+            session_ref = replace(session_ref, native_session_id=self.fallback_session(path))
 
         is_snapshot = bool(getattr(adapter, "is_snapshot_path", lambda _p: False)(path))
         if path.suffix == ".txt" and not is_snapshot:
@@ -884,7 +886,6 @@ class Collector:
             while not self.stop.is_set():
                 now = asyncio.get_running_loop().time()
                 selected = await asyncio.to_thread(current_roots)
-                active_globs = await asyncio.to_thread(self._active_watch_globs)
                 if selected != roots:
                     if watcher:
                         watcher.cancel()
@@ -894,10 +895,15 @@ class Collector:
                     watcher_backoff = self._watcher_backoff_base
                     watcher_retry_at = 0.0
                     watcher_had_error = False
-                    watcher = asyncio.create_task(watch(roots, active_globs)) if roots else None
+                    if roots:
+                        active_globs = await asyncio.to_thread(self._active_watch_globs)
+                        watcher = asyncio.create_task(watch(roots, active_globs))
+                    else:
+                        watcher = None
                     changed.set()
                 elif roots and (watcher is None or watcher.done()) and not self.stop.is_set():
                     if now >= watcher_retry_at:
+                        active_globs = await asyncio.to_thread(self._active_watch_globs)
                         watcher = asyncio.create_task(watch(roots, active_globs))
                         changed.set()
                         self._targeted_ready.set()

@@ -124,9 +124,17 @@ class CodexCaptureAdapter(BaseCaptureAdapter):
             return archived, True
         return path, False
 
-    def prepare_session(self, source: AdapterSource, path: Path, cp: dict) -> tuple[SessionRef, dict]:
+    def prepare_session(
+        self,
+        source: AdapterSource,
+        path: Path,
+        cp: dict,
+        *,
+        source_key: str = "",
+    ) -> tuple[SessionRef, dict]:
         physical, compressed = self.physical_path(path)
-        sid = fallback_session(path)
+        key = source_key or legacy_source_key("codex", path)
+        sid = str(cp.get("session") or "") if cp else ""
         parent_id = ""
         kind = "main"
         agent_label = ""
@@ -143,7 +151,7 @@ class CodexCaptureAdapter(BaseCaptureAdapter):
         return (
             SessionRef(
                 agent_id="codex",
-                source_key=legacy_source_key("codex", path),
+                source_key=key,
                 path=str(path),
                 native_session_id=sid,
                 parent_session_id=parent_id,

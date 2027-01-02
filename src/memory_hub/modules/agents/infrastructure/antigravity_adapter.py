@@ -254,7 +254,32 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
             ),
         )
 
-    def prepare_session(self, source: AdapterSource, path: Path, cp: dict) -> tuple[SessionRef, dict]:
+    def prepare_session(
+        self,
+        source: AdapterSource,
+        path: Path,
+        cp: dict,
+        *,
+        source_key: str = "",
+    ) -> tuple[SessionRef, dict]:
+        key = source_key or legacy_source_key("antigravity", path)
+        if cp.get("confidence") == "exact" and not cp.get("parser_refresh"):
+            try:
+                st = path.stat()
+                if cp.get("size") == st.st_size and cp.get("mtime") == st.st_mtime_ns:
+                    return (
+                        SessionRef(
+                            agent_id="antigravity",
+                            source_key=key,
+                            path=str(path),
+                            native_session_id=str(cp.get("session") or ""),
+                            physical_path=str(path),
+                            hint=ProjectHint(confidence="exact"),
+                        ),
+                        {"summary_db_mtime": cp.get("summary_db_mtime")},
+                    )
+            except OSError:
+                pass
         root = Path(source.path).resolve()
         native_sid = _conversation_id(path, root)
         _summary_paths, parent_id, summary_db_mtime = lookup_antigravity_summary(root, native_sid)
@@ -266,7 +291,7 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
         return (
             SessionRef(
                 agent_id="antigravity",
-                source_key=legacy_source_key("antigravity", path),
+                source_key=key,
                 path=str(path),
                 native_session_id=native_sid,
                 parent_session_id=effective_parent,

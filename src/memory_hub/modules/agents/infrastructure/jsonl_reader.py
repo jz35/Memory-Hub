@@ -135,13 +135,22 @@ class BaseCaptureAdapter:
     def physical_path(self, path: Path) -> tuple[Path, bool]:
         return path, False
 
-    def prepare_session(self, source: AdapterSource, path: Path, cp: dict) -> tuple[SessionRef, dict]:
+    def prepare_session(
+        self,
+        source: AdapterSource,
+        path: Path,
+        cp: dict,
+        *,
+        source_key: str = "",
+    ) -> tuple[SessionRef, dict]:
         physical, compressed = self.physical_path(path)
+        key = source_key or legacy_source_key(source.agent_id, path)
+        sid = str(cp.get("session") or "") if cp else ""
         ref = SessionRef(
             agent_id=source.agent_id,
-            source_key=legacy_source_key(source.agent_id, path),
+            source_key=key,
             path=str(path),
-            native_session_id=fallback_session(path),
+            native_session_id=sid,
             compressed=compressed,
             physical_path=str(physical),
         )
@@ -149,9 +158,9 @@ class BaseCaptureAdapter:
         return (
             SessionRef(
                 agent_id=ref.agent_id,
-                source_key=ref.source_key,
+                source_key=key,
                 path=ref.path,
-                native_session_id=ref.native_session_id,
+                native_session_id=sid,
                 compressed=compressed,
                 physical_path=str(physical),
                 hint=hint,

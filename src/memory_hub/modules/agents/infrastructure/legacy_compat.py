@@ -11,7 +11,7 @@ def legacy_source_key(tool: str, path: str | Path) -> str:
     return f"{tool}:{Path(path).resolve()}"
 
 
-def from_legacy_source(source: Source) -> AdapterSource:
+def from_legacy_source(source: Source, *, resolved_root: Path | None = None) -> AdapterSource:
     """Convert a legacy models.Source dataclass into an AdapterSource."""
     filt: tuple[str, ...] | None = None
     if isinstance(source.project_filter, str):
@@ -19,10 +19,16 @@ def from_legacy_source(source: Source) -> AdapterSource:
     elif isinstance(source.project_filter, tuple):
         filt = source.project_filter
     options = {"custom_spec": dict(source.custom_spec)} if source.custom_spec else {}
+    if resolved_root is not None:
+        path_str = str(resolved_root)
+        source_id = f"{source.tool}:{path_str}"
+    else:
+        path_str = source.path
+        source_id = legacy_source_key(source.tool, source.path)
     return AdapterSource(
         agent_id=source.tool,
-        path=source.path,
-        source_id=legacy_source_key(source.tool, source.path),
+        path=path_str,
+        source_id=source_id,
         project_id=source.project_id,
         enabled=source.enabled,
         project_filter=filt,
