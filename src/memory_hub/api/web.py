@@ -154,7 +154,24 @@ def routes(slot, config, sessions, action):
                       'auto': {'roots': config.auto_roots, 'include_history': config.auto_history,
                                'projects': runtime.scout.auto_projects()},
                       'version': __version__}
-            registry = build_default_agent_registry(include_experimental=True)
+            registry = runtime.agent_registry or build_default_agent_registry(include_experimental=True)
+            device_available_agents = {}
+            unavailable_reasons = {}
+            for adapter in registry.list_adapters(include_experimental=True):
+                avail = set(adapter.available_adapters())
+                # Recall and handoff are served centrally by the hub when supported even without a per-agent store handle.
+                if "recall" in adapter.descriptor.supported_capabilities:
+                    avail.add("recall")
+                if "handoff" in adapter.descriptor.supported_capabilities:
+                    avail.add("handoff")
+                if "review" in adapter.descriptor.supported_capabilities and runtime.store is not None:
+                    avail.add("review")
+                device_available_agents[adapter.descriptor.agent_id] = frozenset(avail)
+                missing = adapter.descriptor.supported_capabilities - avail
+                if missing:
+                    unavailable_reasons[adapter.descriptor.agent_id] = {
+                        cap: "unavailable" for cap in missing
+                    }
             device_by_tool: dict[str, list] = {}
             for src in config.sources:
                 if src.project_id is None:
@@ -189,6 +206,8 @@ def routes(slot, config, sessions, action):
                     collaboration_enabled=pol is not None,
                     allowed_runners=frozenset(pol.get('allowed_runners', ())) if pol else frozenset(),
                     reviewer=str(pol.get('reviewer', '')) if pol else '',
+                    device_available_agents=device_available_agents,
+                    unavailable_reasons=unavailable_reasons,
                 )
                 agent_caps[pid] = evaluate_project_capabilities(registry, ctx, include_experimental=True)
             result['agent_capabilities'] = agent_caps
@@ -208,8 +227,10 @@ def routes(slot, config, sessions, action):
     @guarded
     def conversations(request):
         runtime = require_runtime(slot)
+        reg = getattr(runtime, 'agent_registry', None)
+        allowed_tools = reg.list_capture_ids() if reg is not None else None
         with runtime.store.lock:
-            result = conversation_page(runtime.store, request.query_params)
+            result = conversation_page(runtime.store, request.query_params, allowed_tools=allowed_tools)
         return JSONResponse(result)
 
     @guarded
@@ -226,6 +247,8 @@ def routes(slot, config, sessions, action):
         if not isinstance(project_id, str) or not project_id.strip():
             raise ValueError('project_id must be a nonempty string')
         if body['operation'] == 'create':
+            reg = getattr(runtime, 'agent_registry', None)
+            allowed_tools = reg.list_handoff_ids() if reg is not None else None
             result = await run_in_threadpool(
                 runtime.store.create_handoff, project_id, body['title'], body.get('summary', ''),
                 body.get('next_steps', []), body.get('files', []), body['to_tool'],
@@ -238,6 +261,7 @@ def routes(slot, config, sessions, action):
                 failed_attempts=body.get('failed_attempts'),
                 unknowns=body.get('unknowns'),
                 chained_from_handoff_id=body.get('chained_from_handoff_id'),
+                allowed_tools=allowed_tools,
             )
             return JSONResponse(result)
         if body['operation'] == 'status':

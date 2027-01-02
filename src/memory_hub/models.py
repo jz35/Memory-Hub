@@ -10,6 +10,14 @@ def is_custom_agent(tool):
     return isinstance(tool, str) and re.fullmatch(r"custom-[0-9a-f]{32}", tool) is not None
 
 
+def is_valid_agent_id(tool):
+    return (
+        isinstance(tool, str)
+        and not tool.startswith("custom-")
+        and re.fullmatch(r"[a-z][a-z0-9._-]{1,63}", tool) is not None
+    )
+
+
 @dataclass
 class Event:
     role: str = "metadata"
@@ -36,8 +44,11 @@ class Source:
     custom_spec: dict | None = None
 
     def __post_init__(self):
-        if self.tool not in CAPTURE_TOOLS and not (
-            is_custom_agent(self.tool) and self.custom_spec and self.authorized_root
-            and self.root_identity and self.project_id and self.project_filter == (self.project_id,)
-        ):
+        if is_custom_agent(self.tool):
+            if not (
+                self.custom_spec and self.authorized_root
+                and self.root_identity and self.project_id and self.project_filter == (self.project_id,)
+            ):
+                raise ValueError("unsupported tool")
+        elif self.tool not in CAPTURE_TOOLS and not is_valid_agent_id(self.tool):
             raise ValueError("unsupported tool")

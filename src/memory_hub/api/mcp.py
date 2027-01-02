@@ -147,6 +147,9 @@ def register_tools(mcp, slot, readonly):
         Separate confirmed facts, hypotheses, decisions, failed attempts, and unknowns.
         Optional source_session_id and topic_id must belong to this project.
         """
+        runtime = observe("create_handoff")
+        reg = getattr(runtime, "agent_registry", None)
+        allowed_tools = reg.list_handoff_ids() if reg is not None else None
         return mcp_write(
             "create_handoff",
             project_id,
@@ -165,6 +168,7 @@ def register_tools(mcp, slot, readonly):
             failed_attempts=failed_attempts,
             unknowns=unknowns,
             chained_from_handoff_id=chained_from_handoff_id,
+            allowed_tools=allowed_tools,
         )
 
     @mcp.tool(annotations=readonly)

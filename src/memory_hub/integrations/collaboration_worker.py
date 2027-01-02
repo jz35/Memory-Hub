@@ -36,10 +36,11 @@ class Job:
 
 
 class CollaborationWorker:
-    def __init__(self, store, manager, registry, clock=time.monotonic):
+    def __init__(self, store, manager, registry, clock=time.monotonic, *, agent_registry=None):
         self.c = store.collaboration
         self.manager = manager
         self.registry = registry
+        self.agent_registry = agent_registry
         self.clock = clock
         self.epoch = uuid4().hex
         self.jobs = {}
@@ -49,6 +50,13 @@ class CollaborationWorker:
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
         self.unconfirmed = False
+
+    def _resolve_execute(self, name: str):
+        if self.agent_registry is not None and self.agent_registry.has_execute(name):
+            return self.agent_registry.get_execute(name)
+        from ..modules.agents.public import RunnerExecuteAdapter
+
+        return RunnerExecuteAdapter(name, self.registry.resolve(name))
 
     async def start(self):
         require(self.loop is None and not self.closing)
@@ -119,7 +127,9 @@ class CollaborationWorker:
             return
         job.reason = reason
         job.cancel.set()
-        if job.context and hasattr(job.runner, "interrupt"):
+        if job.runner is not None and job.attempt and hasattr(job.runner, "cancel"):
+            job.runner.cancel(job.attempt)
+        elif job.context and hasattr(job.runner, "interrupt"):
             job.runner.interrupt(job.context)
 
     async def tick(self):
@@ -218,7 +228,7 @@ class CollaborationWorker:
             t = self.c.get_task(p, key)
             spec = t["spec"]
             policy = ExecutionPolicy(**self.c.policy(p)["policy"])
-            runner = self.registry.resolve(spec["worker_runner"])
+            runner = self._resolve_execute(spec["worker_runner"])
             caps = runner.probe(policy)
             require(
                 caps.runner_id == spec["worker_runner"] and caps.structured_events and caps.controlled_tools
@@ -319,7 +329,7 @@ class CollaborationWorker:
             job.runner = runner
             job.context = run
             authorized()
-            result = runner.resume(run, session) if session else runner.start(run)
+            result = runner.resume(run, session, policy) if session else runner.start(run, policy)
             check()
             if (
                 result.validated

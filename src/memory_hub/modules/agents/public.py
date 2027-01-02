@@ -34,6 +34,7 @@ from .domain.declarative_jsonl import (
     validate_declarative_jsonl_config,
 )
 from .infrastructure.antigravity_adapter import AntigravityCaptureAdapter, lookup_antigravity_summary
+from .infrastructure.capability_adapters import RunnerExecuteAdapter
 from .infrastructure.custom_spec_adapter import CustomSpecCaptureAdapter
 from .infrastructure.declarative_jsonl_adapter import DeclarativeJsonlCaptureAdapter
 from .infrastructure.default_registry import build_default_agent_registry
@@ -66,6 +67,7 @@ __all__ = [
     "ReadBatch",
     "RecallAdapter",
     "ReviewAdapter",
+    "RunnerExecuteAdapter",
     "SessionRef",
     "UnifiedAgentAdapter",
     "WatchSpec",

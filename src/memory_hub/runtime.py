@@ -28,6 +28,7 @@ class Runtime:
     agent_worker: object | None = None
     collaboration_worker: object | None = None
     collaboration_loop: object | None = None
+    agent_registry: object | None = None
 
     def _pause_claims(self, paused):
         self.agent_worker.paused = paused

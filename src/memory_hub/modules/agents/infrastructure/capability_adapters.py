@@ -44,18 +44,28 @@ class RunnerExecuteAdapter:
         self._lock = Lock()
         self._active: dict[str, object] = {}
 
-    def probe(self, policy) -> dict:
+    def probe(self, policy):
         caps = self._runner.probe(policy)
-        return asdict(caps) if hasattr(caps, "__dataclass_fields__") else dict(caps)
+        if isinstance(policy, dict) and hasattr(caps, "__dataclass_fields__"):
+            return asdict(caps)
+        return caps
 
-    def start(self, task, policy) -> dict:
+    def start(self, task, policy=None):
+        return self._run_call(task, lambda: self._runner.start(task))
+
+    def resume(self, task, session: str, policy=None):
+        return self._run_call(task, lambda: self._runner.resume(task, session))
+
+    def _run_call(self, task, fn):
         run_id = getattr(task, "attempt_id", None) or (task.get("attempt_id") if isinstance(task, dict) else "")
         if run_id:
             with self._lock:
                 self._active[run_id] = task
         try:
-            result = self._runner.start(task)
-            return asdict(result) if hasattr(result, "__dataclass_fields__") else dict(result)
+            result = fn()
+            if isinstance(task, dict) and hasattr(result, "__dataclass_fields__"):
+                return asdict(result)
+            return result
         finally:
             if run_id:
                 with self._lock:

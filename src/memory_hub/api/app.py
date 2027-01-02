@@ -118,10 +118,11 @@ def create_app(config, *, delivery=None):
                 shutdown_log.info("%s %.3fs", phase, time.monotonic() - started)
 
             cleanup.callback(close_store)
-            discovery = DiscoveryManager(store)
-            scout = ProjectScout(store, discovery, config)
             runners = RunnerRegistry(ClaudeCodeRunner(), ProposalRunner("codex"), ProposalRunner("cursor"))
             agent_registry = build_default_agent_registry(store=store, runners=runners)
+            runners._on_register = agent_registry.register_runner
+            discovery = DiscoveryManager(store, registry=agent_registry)
+            scout = ProjectScout(store, discovery, config)
             collector = Collector(
                 store,
                 list(config.sources),
@@ -139,11 +140,12 @@ def create_app(config, *, delivery=None):
                 integration=IntegrationManager(config, store),
                 sync=sync,
                 agent_worker=AgentWorker(store, config),
+                agent_registry=agent_registry,
             )
             cleanup.push_async_callback(finish, "停止交接任务", asyncio.to_thread, runtime.agent_worker.close)
             runtime.collaboration_worker = CollaborationWorker(
                 store, TaskWorkspaceManager(store.collaboration, Path(config.data_dir).resolve() / "worktrees"),
-                runners,
+                runners, agent_registry=agent_registry,
             )
             task = asyncio.create_task(collector.run())
 

@@ -147,8 +147,10 @@ class Messages:
         return mid
 
     def note_session(self, tool, session, *, kind="main", parent_session="", agent_label=""):
-        """Record Codex parent and kind. A later main record does not erase a known child or guardian."""
-        if tool not in ("codex", "cursor", "antigravity"):
+        """Record parent and kind metadata. A later main record does not erase a known child or guardian."""
+        from ..models import CAPTURE_TOOLS, is_custom_agent, is_valid_agent_id
+
+        if tool not in CAPTURE_TOOLS and not is_custom_agent(tool) and not is_valid_agent_id(tool):
             raise ValueError("unsupported tool")
         if kind not in ("main", "subagent", "guardian"):
             raise ValueError("unsupported session kind")

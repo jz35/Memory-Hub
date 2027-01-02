@@ -48,8 +48,14 @@ def preview(api, p, body):
     require(all(path.endswith(".py") and not path.startswith("-") for path in checks))
     try:
         runners = body.get("runners", [body.get("runner", "claude")])
+        agent_registry = getattr(api.runtime, "agent_registry", None)
+        known_runners = (
+            set(agent_registry.list_execute_ids()) | {"claude", "codex", "cursor"}
+            if agent_registry is not None
+            else {"claude", "codex", "cursor"}
+        )
         require(isinstance(runners, list) and 0 < len(runners) <= 3
-                and len(runners) == len(set(runners)) and set(runners) <= {"claude", "codex", "cursor"})
+                and len(runners) == len(set(runners)) and set(runners) <= known_runners)
         profile = local_profile() if "claude" in runners else {"runners": runners}
         model = profile["ANTHROPIC_MODEL"] if "claude" in runners else "cli-default"
         commands = tuple(
@@ -83,7 +89,10 @@ def preview(api, p, body):
         if "claude" in runners:
             ClaudeCodeRunner(profile=lambda: profile).environment(policy)
         for name in set(runners) - {"claude"}:
-            api.runtime.collaboration_worker.registry.resolve(name).probe(policy)
+            if agent_registry is not None and agent_registry.has_execute(name):
+                agent_registry.get_execute(name).probe(policy)
+            else:
+                api.runtime.collaboration_worker.registry.resolve(name).probe(policy)
     except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
         raise ValueError("请检查所选执行器的安装、模型配置、授权有效期和项目规则。") from exc
     return policy, dict(
