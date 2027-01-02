@@ -225,54 +225,58 @@ class Collector:
         requeued = 0
         sources = self._active_sources()
         root_cache = {}
-        batch = self.scheduler.pop_batch(max_items=max_files)
-        for item in batch:
-            if self.stop.is_set():
-                self.scheduler.complete(item.path)
+        while processed < max_files and not self.stop.is_set():
+            round_limit = min(max_files - processed, self.scheduler.max_concurrent_sources)
+            batch = self.scheduler.pop_batch(max_items=round_limit)
+            if not batch:
                 break
-            needs_more = False
-            try:
-                path = Path(item.path)
-                matches = [
-                    (src, root)
-                    for src, root in self._match_sources_for_path(path, sources, root_cache)
-                    if f"{src.tool}:{root}" == item.source_key
-                ]
-                if not matches:
-                    self.scheduler.drop_source(item.source_key)
-                for source, root in matches:
-                    root_key = (
-                        self.key(source, root)
-                        if source.authorized_root
-                        else "configured:" + self.key(source, root)
-                    )
-                    try:
-                        physical, _ = self._physical_log(source, path)
-                        self.check_boundary(source, physical if physical.exists() else path)
-                        needs_more = bool(self._sync(source, path)) or needs_more
-                        processed += 1
-                    except FileNotFoundError:
-                        self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
-                    except (ValueError, OSError) as exc:
-                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}", key=root_key)
-                    except Exception as exc:
-                        if self.stop.is_set() and isinstance(exc, InterruptedError):
-                            return {"processed": processed, "requeued": requeued, "recovered": False, "more": False}
-                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
-            finally:
-                was_requeued = self.scheduler.complete(item.path)
-                if needs_more and not was_requeued:
-                    root_hint = str(Path(item.path).parent)
-                    self.scheduler.enqueue(item.path, item.source_key, root_hint, priority="backfill")
-                    was_requeued = True
-                if was_requeued:
-                    requeued += 1
+            for item in batch:
+                if self.stop.is_set():
+                    self.scheduler.complete(item.path)
+                    break
+                needs_more = False
+                try:
+                    path = Path(item.path)
+                    matches = [
+                        (src, root)
+                        for src, root in self._match_sources_for_path(path, sources, root_cache)
+                        if f"{src.tool}:{root}" == item.source_key
+                    ]
+                    if not matches:
+                        self.scheduler.drop_source(item.source_key)
+                    for source, root in matches:
+                        root_key = (
+                            self.key(source, root)
+                            if source.authorized_root
+                            else "configured:" + self.key(source, root)
+                        )
+                        try:
+                            physical, _ = self._physical_log(source, path)
+                            self.check_boundary(source, physical if physical.exists() else path)
+                            needs_more = bool(self._sync(source, path)) or needs_more
+                            processed += 1
+                        except FileNotFoundError:
+                            self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                        except (ValueError, OSError) as exc:
+                            self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}", key=root_key)
+                        except Exception as exc:
+                            if self.stop.is_set() and isinstance(exc, InterruptedError):
+                                return {"processed": processed, "requeued": requeued, "recovered": False, "more": False}
+                            self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+                finally:
+                    was_requeued = self.scheduler.complete(item.path)
+                    if needs_more and not was_requeued:
+                        root_hint = str(Path(item.path).parent)
+                        self.scheduler.enqueue(item.path, item.source_key, root_hint, priority="backfill")
+                        was_requeued = True
+                    if was_requeued:
+                        requeued += 1
 
         overflow_roots = self.scheduler.consume_rescan_roots()
         recovered = False
         if overflow_roots and not self.stop.is_set():
             recovered = True
-            self.scan_once()
+            self.scan_roots(overflow_roots)
         return {
             "processed": processed,
             "requeued": requeued,
@@ -280,8 +284,36 @@ class Collector:
             "more": self.scheduler.has_pending(),
         }
 
+    def scan_roots(self, target_roots) -> bool:
+        """Rescan only active sources overlapping target_roots (falling back to full scan if none match)."""
+        if self.stop.is_set():
+            return False
+        self._root_resolve_cache.clear()
+        resolved_targets = []
+        for raw in target_roots:
+            try:
+                resolved_targets.append(self._resolve_root(raw))
+            except OSError:
+                continue
+        if not resolved_targets:
+            return False
+        sources = self._active_sources()
+        matched = []
+        for source in sources:
+            try:
+                src_root = self._resolve_root(source.path)
+            except OSError:
+                continue
+            if any(
+                src_root == tr or src_root.is_relative_to(tr) or tr.is_relative_to(src_root)
+                for tr in resolved_targets
+            ):
+                matched.append(source)
+        if not matched:
+            return self.scan_once()
+        return self._scan_sources(matched)
+
     def scan_once(self):
-        more = False
         if self.stop.is_set():
             return False
         self._root_resolve_cache.clear()
@@ -292,6 +324,10 @@ class Collector:
             except (OSError, ValueError) as exc:
                 self.store.diagnostic("auto-projects", "error", f"{type(exc).__name__}: {exc}")
         sources = self._active_sources(snapshot)
+        return self._scan_sources(sources)
+
+    def _scan_sources(self, sources):
+        more = False
         with self.store.lock:
             cp_cache = {
                 row[0]: json.loads(row[1])
