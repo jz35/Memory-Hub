@@ -241,6 +241,7 @@ class AntigravityCaptureAdapter:
     )
     cursor_version = 1
     compatible_cursor_versions = (1,)
+    record_limit = 4 * 1024 * 1024
 
     def discover(self, roots: tuple[str, ...] = ()) -> tuple[AdapterSource, ...]:
         discovered: list[AdapterSource] = []
@@ -329,10 +330,32 @@ class AntigravityCaptureAdapter:
                 remaining -= len(chunk)
             while end - offset < max_bytes:
                 start = fh.tell()
-                raw = fh.readline(4 * 1024 * 1024 + 1)
+                raw = fh.readline(self.record_limit + 1)
                 if not raw:
                     hit_eof = True
                     break
+                if len(raw) > self.record_limit:
+                    consumed.update(raw)
+                    saw_newline = raw.endswith(b"\n")
+                    while not saw_newline:
+                        extra = fh.readline(65536)
+                        if not extra:
+                            hit_eof = True
+                            break
+                        consumed.update(extra)
+                        if extra.endswith(b"\n"):
+                            saw_newline = True
+                    if not saw_newline:
+                        # Incomplete oversized tail line without trailing newline: hold checkpoint.
+                        break
+                    end = fh.tell()
+                    diagnostics.append({
+                        "code": "oversized_record",
+                        "offset": start,
+                        "bytes": end - start,
+                        "context": {"session_known": False, "cwd_known": False},
+                    })
+                    continue
                 if not raw.endswith(b"\n"):
                     break
                 consumed.update(raw)

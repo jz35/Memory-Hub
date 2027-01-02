@@ -661,11 +661,21 @@ class Collector:
                     new_cp["malformed"] = previous
                 if new_cp.get("parser_refresh") and anchor:
                     new_cp["refresh_anchor"] = anchor
-            elif unknown_format or malformed:
-                diag_list = unknown_format or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
+            elif unknown_format or malformed or oversized:
+                diag_list = (
+                    unknown_format
+                    or [d for d in batch.diagnostics if d.get("code") == "invalid_transcript"]
+                    or [d for d in batch.diagnostics if d.get("code") == "oversized_record"]
+                )
+                diag_code = diag_list[0].get("code", "unknown_format")
+                diag_message = (
+                    "已跳过超长 Antigravity 日志记录。"
+                    if diag_code == "oversized_record"
+                    else "已跳过无法解析或未知格式的 Antigravity 日志记录。"
+                )
                 self._diagnostic(
-                    source, path, "warning", "已跳过无法解析或未知格式的 Antigravity 日志记录。",
-                    key=f"malformed:{key}", code=diag_list[0].get("code", "unknown_format"),
+                    source, path, "warning", diag_message,
+                    key=f"malformed:{key}", code=diag_code,
                     skipped_count=len(diag_list),
                 )
             if is_antigravity:
