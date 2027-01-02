@@ -7,6 +7,7 @@ from fnmatch import fnmatch
 import hashlib
 import inspect
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -67,6 +68,8 @@ class Collector:
         self._targeted_ready = asyncio.Event()
         self._root_resolve_cache: dict[str, Path] = {}
         self._read_params_cache: dict[type, frozenset[str]] = {}
+        self._scan_stat_cache: dict[str, object] = {}
+        self._missing_diag_keys: set[str] | None = None
         self._watcher_backoff_base = 0.5
         self._watcher_backoff_max = 30.0
 
@@ -328,55 +331,66 @@ class Collector:
 
     def _scan_sources(self, sources):
         more = False
+        self._scan_stat_cache = {}
         with self.store.lock:
             cp_cache = {
                 row[0]: json.loads(row[1])
                 for row in self.store.db.execute("SELECT source_id, state FROM checkpoints")
             }
-        for source in sources:
-            if self.stop.is_set():
-                return False
-            root = self._resolve_root(source.path)
-            root_key = self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root)
-            physical_root, root_compressed = self._physical_log(source, root)
-            archive = physical_root if root_compressed else None
-            if not root.exists() and archive is None:
-                file_missing = bool(source.authorized_root) or root.suffix in (".jsonl", ".txt")
-                self._diagnostic(
-                    source, root, "unavailable",
-                    "日志文件暂不可用。" if file_missing else "来源路径暂不可用。",
-                    key=root_key, code="file_missing" if file_missing else "source_missing",
+            self._missing_diag_keys = {
+                row[0]
+                for row in self.store.db.execute(
+                    "SELECT source_id FROM diagnostics WHERE detail=?", ("日志文件暂不可用。",)
                 )
-                continue
-            try:
-                boundary = archive if archive is not None and not root.exists() else Path(source.path)
-                self.check_boundary(source, boundary)
-            except (ValueError, OSError):
-                self._diagnostic(
-                    source, root, "error", "来源已离开授权目录或授权目录发生变化。",
-                    key=root_key, code="source_boundary",
-                )
-                continue
-            if not source.authorized_root:
-                self.store.ingest.clear_diagnostic(root_key)
-                self.store.ingest.clear_diagnostic(str(root), detail="source does not exist")
-            count = 0
-            for path in self._iter_logs(source, root, archive):
+            }
+        try:
+            for source in sources:
                 if self.stop.is_set():
                     return False
-                count += 1
-                if count > 10000:
-                    self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
-                    break
+                root = self._resolve_root(source.path)
+                root_key = self.key(source, root) if source.authorized_root else "configured:" + self.key(source, root)
+                physical_root, root_compressed = self._physical_log(source, root)
+                archive = physical_root if root_compressed else None
+                if not root.exists() and archive is None:
+                    file_missing = bool(source.authorized_root) or root.suffix in (".jsonl", ".txt")
+                    self._diagnostic(
+                        source, root, "unavailable",
+                        "日志文件暂不可用。" if file_missing else "来源路径暂不可用。",
+                        key=root_key, code="file_missing" if file_missing else "source_missing",
+                    )
+                    continue
                 try:
-                    more = bool(self._sync(source, path, cp_cache=cp_cache)) or more
-                except FileNotFoundError:
-                    self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
-                except Exception as exc:
-                    if self.stop.is_set() and isinstance(exc, InterruptedError):
+                    boundary = archive if archive is not None and not root.exists() else Path(source.path)
+                    self.check_boundary(source, boundary)
+                except (ValueError, OSError):
+                    self._diagnostic(
+                        source, root, "error", "来源已离开授权目录或授权目录发生变化。",
+                        key=root_key, code="source_boundary",
+                    )
+                    continue
+                if not source.authorized_root:
+                    self.store.ingest.clear_diagnostic(root_key)
+                    self.store.ingest.clear_diagnostic(str(root), detail="source does not exist")
+                count = 0
+                for path in self._iter_logs(source, root, archive):
+                    if self.stop.is_set():
                         return False
-                    self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
-        return more
+                    count += 1
+                    if count > 10000:
+                        self._diagnostic(source, root, "error", "来源超过 10000 个文件，请缩小扫描范围。", key=root_key)
+                        break
+                    try:
+                        more = bool(self._sync(source, path, cp_cache=cp_cache)) or more
+                    except FileNotFoundError:
+                        self._diagnostic(source, path, "unavailable", "日志文件暂不可用。", code="file_missing")
+                    except Exception as exc:
+                        if self.stop.is_set() and isinstance(exc, InterruptedError):
+                            return False
+                        self._diagnostic(source, path, "error", f"{type(exc).__name__}: {exc}")
+            return more
+        finally:
+            self._scan_stat_cache.clear()
+            self._missing_diag_keys = None
 
     def _iter_logs(self, source, root, archive):
         if root.is_file() or archive is not None:
@@ -394,25 +408,59 @@ class Collector:
             return
         spec = adapter.watch_spec(self._adapter_source(source, root))
         ignore_dirs = set(spec.ignore_dirs)
-        for path in root.rglob("*"):
+        include_globs = spec.include_globs
+        supports_archives = spec.supports_archives
+        exclude_pairs = spec.exclude_if_sibling
+        pending = [str(root)]
+        while pending:
             if self.stop.is_set():
                 return
-            if path.is_symlink():
+            current = pending.pop()
+            try:
+                with os.scandir(current) as it:
+                    entries = list(it)
+            except OSError:
                 continue
-            if ignore_dirs and any(part in ignore_dirs for part in path.relative_to(root).parts[:-1]):
-                continue
-            if spec.supports_archives and path.name.endswith(".jsonl.zst"):
-                logical = logical_jsonl(path)
+            dir_files: set[str] = set()
+            file_entries = []
+            for entry in entries:
+                if self.stop.is_set():
+                    return
                 try:
-                    if logical.is_file() or not path.resolve().is_relative_to(root):
+                    if entry.is_symlink():
                         continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name not in ignore_dirs:
+                            pending.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        dir_files.add(entry.name)
+                        file_entries.append(entry)
                 except OSError:
                     continue
-                yield logical
-                continue
-            if not path.is_file() or not spec.matches_path(path):
-                continue
-            yield path
+            for entry in file_entries:
+                if self.stop.is_set():
+                    return
+                name = entry.name
+                if supports_archives and name.endswith(".jsonl.zst"):
+                    if name[:-4] in dir_files:
+                        continue
+                    path = Path(entry.path)
+                    try:
+                        if not path.resolve().is_relative_to(root):
+                            continue
+                    except OSError:
+                        continue
+                    yield logical_jsonl(path)
+                    continue
+                if not any(fnmatch(name, pat) for pat in include_globs):
+                    continue
+                if exclude_pairs and any(name == tgt and sib in dir_files for tgt, sib in exclude_pairs):
+                    continue
+                try:
+                    self._scan_stat_cache[entry.path] = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                yield Path(entry.path)
 
     @staticmethod
     def check_boundary(source, path):
@@ -513,6 +561,15 @@ class Collector:
         )
         key = source.tool + ":" + resolved_str
         cp = cp_cache.get(key, {}) if cp_cache is not None else self.store.checkpoint(key)
+        if cp_cache is not None and cp:
+            cached_st = self._scan_stat_cache.get(resolved_str)
+            fast_fn = getattr(adapter, "fast_unchanged", None)
+            if cached_st is not None and fast_fn is not None and fast_fn(path, cached_st, cp):
+                if self._missing_diag_keys is None or key in self._missing_diag_keys:
+                    self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+                    if self._missing_diag_keys is not None:
+                        self._missing_diag_keys.discard(key)
+                return False
         quarantine_on_rewrite = bool(getattr(adapter, "quarantine_on_rewrite", False))
         if cp.get("quarantined"):
             detail = (
@@ -571,7 +628,10 @@ class Collector:
                     self._persist_session_lineage(source.tool, session_ref, meta)
                     if cp_fields:
                         self.store.save_checkpoint(key, {**cp, **cp_fields})
-            self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+            if self._missing_diag_keys is None or key in self._missing_diag_keys:
+                self.store.ingest.clear_diagnostic(key, detail="日志文件暂不可用。")
+                if self._missing_diag_keys is not None:
+                    self._missing_diag_keys.discard(key)
             return False
 
         if source.project_id and not any(

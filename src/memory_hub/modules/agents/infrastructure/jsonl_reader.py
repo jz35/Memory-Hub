@@ -168,6 +168,17 @@ class BaseCaptureAdapter:
             {},
         )
 
+    def fast_unchanged(self, path: Path, stat_result, cp: dict) -> bool:
+        """Fast stat-only unchanged check using scandir WIN32_FIND_DATA / POSIX stat (never used for identity)."""
+        return (
+            bool(cp)
+            and not cp.get("quarantined")
+            and not cp.get("parser_refresh")
+            and cp.get("parser_version", 1) >= self.cursor_version
+            and cp.get("size") == stat_result.st_size
+            and cp.get("mtime") == stat_result.st_mtime_ns
+        )
+
     def can_skip_unchanged(
         self,
         source: AdapterSource,

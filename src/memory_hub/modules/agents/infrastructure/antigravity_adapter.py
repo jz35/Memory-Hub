@@ -302,6 +302,11 @@ class AntigravityCaptureAdapter(BaseCaptureAdapter):
             {"summary_db_mtime": summary_db_mtime, "checkpoint_fields": cp_fields},
         )
 
+    def fast_unchanged(self, path: Path, stat_result, cp: dict) -> bool:
+        if cp.get("confidence") != "exact":
+            return False
+        return super().fast_unchanged(path, stat_result, cp)
+
     def can_skip_unchanged(self, source, session, stat, identity, cp, meta) -> bool:
         return (
             not cp.get("parser_refresh")
