@@ -43,14 +43,6 @@ if str(REPO_ROOT / "src") not in sys.path:
 os.environ.setdefault("MEMORY_HUB_LOCK_TIMING", "1")
 
 from memory_hub.ingestion.collector import Collector  # noqa: E402
-from memory_hub.retrieval.text import (  # noqa: E402
-    and_expression,
-    blend_scores,
-    content_terms,
-    event_time,
-    expression,
-    query_terms,
-)
 from memory_hub.storage.store import HubStore  # noqa: E402
 
 
@@ -203,84 +195,11 @@ class SearchReaderWorker:
         return asyncio.get_running_loop().run_in_executor(self._executor, fn)
 
     def explain_and_decompose_search(self, project_id: str, query: str, *, limit: int = 10) -> dict:
-        """Capture EXPLAIN QUERY PLAN, candidate counts, and staged latency decomposition."""
+        """Capture production EXPLAIN QUERY PLAN, candidate counts, and staged latency decomposition."""
 
         def _run():
             st = self._ensure_store()
-            st._search_cache = None
-            t_total0 = time.perf_counter()
-            and_expr = and_expression(query)
-            or_expr = expression(query)
-            expr = and_expr or or_expr
-            terms = content_terms(query) if and_expr else query_terms(query)
-            snapshot = int(st.db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0])
-
-            sql = (
-                "WITH hit AS MATERIALIZED ("
-                "SELECT message_id, bm25(message_fts) AS relevance FROM message_fts WHERE message_fts MATCH ?) "
-                "SELECT m.id AS id, m.seq AS seq, m.timestamp, m.collected_at, min(hit.relevance) AS relevance "
-                "FROM hit CROSS JOIN messages m ON m.id=hit.message_id "
-                "JOIN sessions s ON s.id=m.session_id "
-                "WHERE m.project_id=? AND m.seq<=? GROUP BY m.id"
-            )
-            plan_rows = st.db.execute("EXPLAIN QUERY PLAN " + sql, [expr, project_id, snapshot]).fetchall()
-            plan = [r[3] for r in plan_rows]
-
-            raw_fts_hits = int(
-                st.db.execute("SELECT count(*) FROM message_fts WHERE message_fts MATCH ?", [expr]).fetchone()[0]
-            )
-
-            t_sql0 = time.perf_counter()
-            rows = st.db.execute(sql, [expr, project_id, snapshot]).fetchall()
-            sql_ms = (time.perf_counter() - t_sql0) * 1000.0
-
-            t_score0 = time.perf_counter()
-            ranked = blend_scores(
-                {
-                    "id": row["id"],
-                    "seq": row["seq"],
-                    "event_time": event_time(row["timestamp"], row["collected_at"]),
-                    "rank": row["relevance"],
-                }
-                for row in rows
-            )
-            python_score_ms = (time.perf_counter() - t_score0) * 1000.0
-
-            window = ranked[:limit]
-            t_body0 = time.perf_counter()
-            found = {}
-            if window:
-                slots = ",".join("?" for _ in window)
-                found = {
-                    r["id"]: r
-                    for r in st.db.execute(
-                        "SELECT * FROM messages WHERE id IN (" + slots + ")", [h["id"] for h in window]
-                    )
-                }
-            ordered_rows = [found[h["id"]] for h in window if h["id"] in found]
-            body_fetch_ms = (time.perf_counter() - t_body0) * 1000.0
-
-            t_page0 = time.perf_counter()
-            page = st.search.page(ordered_rows, expr, terms, limit, 12000)
-            page_excerpt_ms = (time.perf_counter() - t_page0) * 1000.0
-
-            total_ms = (time.perf_counter() - t_total0) * 1000.0
-            summed = sql_ms + python_score_ms + body_fetch_ms + page_excerpt_ms
-            unattributed_ms = max(0.0, total_ms - summed)
-            return {
-                "query": query,
-                "expr": expr,
-                "raw_fts_hits": raw_fts_hits,
-                "filtered_candidates": len(rows),
-                "returned_items": len(page.get("items", ())),
-                "explain_query_plan": plan,
-                "sql_ms": round(sql_ms, 3),
-                "python_score_ms": round(python_score_ms, 3),
-                "body_fetch_ms": round(body_fetch_ms, 3),
-                "page_excerpt_ms": round(page_excerpt_ms, 3),
-                "total_ms": round(total_ms, 3),
-                "unattributed_ms": round(unattributed_ms, 3),
-            }
+            return st.search.decompose(project_id, query, limit=limit)
 
         return self._executor.submit(_run).result()
 
@@ -368,6 +287,20 @@ class _CalibratedCollector(Collector):
 
 
 def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
+    proc = psutil.Process(os.getpid())
+
+    def _rss_mib() -> float:
+        return proc.memory_info().rss / (1024 * 1024)
+
+    rss_before = _rss_mib()
+    rss_peak = rss_before
+
+    def _mark_rss() -> None:
+        nonlocal rss_peak
+        cur = _rss_mib()
+        if cur > rss_peak:
+            rss_peak = cur
+
     low_queries = [f"probe_{i * 7}" for i in range(10)]
     high_queries = [
         "定向增量调度验证",
@@ -387,11 +320,13 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
     t0 = time.perf_counter()
     _ = reader.search_sync(alpha_pid, "TargetedScheduler", limit=10)
     cold_high_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    _mark_rss()
 
     reader.reset_connection()
     t0 = time.perf_counter()
     _ = reader.search_sync(alpha_pid, "probe_14", limit=10)
     cold_low_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    _mark_rss()
 
     # Warmed distinct queries (cache cleared before each so we measure real FTS work)
     low_samples: list[float] = []
@@ -400,6 +335,7 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
         tq = time.perf_counter()
         _ = reader.search_sync(alpha_pid, q, limit=10)
         low_samples.append((time.perf_counter() - tq) * 1000.0)
+    _mark_rss()
 
     high_samples: list[float] = []
     for i in range(20):
@@ -408,6 +344,7 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
         tq = time.perf_counter()
         _ = reader.search_sync(alpha_pid, q, limit=10)
         high_samples.append((time.perf_counter() - tq) * 1000.0)
+    _mark_rss()
 
     mixed_samples: list[float] = []
     for i in range(50):
@@ -416,6 +353,7 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
         tq = time.perf_counter()
         _ = reader.search_sync(alpha_pid, q, limit=10)
         mixed_samples.append((time.perf_counter() - tq) * 1000.0)
+    _mark_rss()
 
     # Repeated query (cache hit)
     reader.clear_cache()
@@ -425,6 +363,7 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
         tq = time.perf_counter()
         _ = reader.search_sync(alpha_pid, "TargetedScheduler", limit=10)
         repeat_samples.append((time.perf_counter() - tq) * 1000.0)
+    _mark_rss()
 
     # Filtered + 3-page cursor walk asserting zero duplicate IDs across pages
     reader.clear_cache()
@@ -451,10 +390,19 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
         if not cursor:
             break
     filtered_paged_ms = round((time.perf_counter() - t_fp0) * 1000.0, 3)
+    _mark_rss()
+
+    decomp_low = reader.explain_and_decompose_search(alpha_pid, "probe_14")
+    decomp_high = reader.explain_and_decompose_search(alpha_pid, "TargetedScheduler")
+    rss_after = _rss_mib()
+    _mark_rss()
 
     return {
         "cold_low_ms": cold_low_ms,
         "cold_high_ms": cold_high_ms,
+        "rss_before_mib": round(rss_before, 2),
+        "rss_after_mib": round(rss_after, 2),
+        "rss_peak_mib": round(rss_peak, 2),
         "low_freq_ms": pct_summary(low_samples),
         "high_freq_ms": pct_summary(high_samples),
         "mixed_50q_ms": pct_summary(mixed_samples),
@@ -465,8 +413,8 @@ def _run_pure_search(reader: SearchReaderWorker, alpha_pid: str) -> dict:
             "unique_items": len(seen_ids),
             "duplicate_ids_across_pages": dup_pages,
         },
-        "decomposition_low": reader.explain_and_decompose_search(alpha_pid, "probe_14"),
-        "decomposition_high": reader.explain_and_decompose_search(alpha_pid, "TargetedScheduler"),
+        "decomposition_low": decomp_low,
+        "decomposition_high": decomp_high,
     }
 
 
