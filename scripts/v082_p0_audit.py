@@ -870,6 +870,11 @@ def run_python_line_coverage(
 
     plugin = _CounterPlugin()
     args = list(pytest_args) if pytest_args else ["-q"]
+    repo_str = str(repo_root.resolve())
+    inserted_repo = False
+    if repo_str not in sys.path:
+        sys.path.insert(0, repo_str)
+        inserted_repo = True
     sys.monitoring.use_tool_id(tool_id, "v082_p0_audit")
     try:
         sys.monitoring.register_callback(tool_id, sys.monitoring.events.LINE, _on_line)
@@ -879,6 +884,8 @@ def run_python_line_coverage(
         sys.monitoring.set_events(tool_id, 0)
         sys.monitoring.register_callback(tool_id, sys.monitoring.events.LINE, None)
         sys.monitoring.free_tool_id(tool_id)
+        if inserted_repo and repo_str in sys.path:
+            sys.path.remove(repo_str)
 
     per_file: list[dict] = []
     mod_exec: dict[str, int] = defaultdict(int)
@@ -1050,6 +1057,8 @@ def main(argv: list[str] | None = None) -> int:
         "coverage_counts": report["coverage"]["counts"] if report["coverage"] else None,
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    if report["coverage"] and report["coverage"]["pytest_exit_code"] != 0:
+        return int(report["coverage"]["pytest_exit_code"])
     return 0
 
 
