@@ -6,16 +6,14 @@ import os
 import subprocess
 from pathlib import Path
 
+from .task_workspace import safe_git_env
+
 
 _BUDGET = 80_000
 
 
 def _git(root, *args, missing=(), non_repository=False):
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    env["GIT_NO_LAZY_FETCH"] = "1"
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["LC_ALL"] = "C"
+    env = safe_git_env(os.environ)
     try:
         result = subprocess.run(
             ["git", "--literal-pathspecs", "-C", str(root), *args],
