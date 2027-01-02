@@ -27,7 +27,6 @@ from ..domain.contracts import (
     ProjectHint,
     ReadBatch,
     SessionRef,
-    WatchSpec,
     stable_event_id,
 )
 from .jsonl_reader import (
@@ -115,6 +114,8 @@ class CodexCaptureAdapter(BaseCaptureAdapter):
     )
     cursor_version = 1
     compatible_cursor_versions = (1,)
+    watch_include_globs = ("*.jsonl", "*.jsonl.zst")
+    watch_supports_archives = True
 
     def physical_path(self, path: Path) -> tuple[Path, bool]:
         if path.is_file() and not path.is_symlink():
@@ -213,35 +214,9 @@ class CodexCaptureAdapter(BaseCaptureAdapter):
             )
         return tuple(sessions)
 
-    def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
-        return session.hint
-
-    def read(
-        self,
-        source: AdapterSource,
-        session: SessionRef,
-        checkpoint: Checkpoint | None = None,
-        *,
-        max_bytes: int = 512 * 1024,
-        stop=None,
-        prefix_hash_fn=None,
-    ) -> ReadBatch:
-        def _parse(raw: bytes) -> list:
-            ev = parse_record("codex", raw.decode("utf-8-sig"))
-            return [ev] if ev is not None else []
-
-        return self._read_jsonl_batch(
-            source, session, checkpoint, max_bytes=max_bytes, parse_line=_parse, allow_malformed_skip=False,
-            stop=stop, prefix_hash_fn=prefix_hash_fn,
-        )
-
-    def watch_spec(self, source: AdapterSource) -> WatchSpec:
-        return WatchSpec(
-            agent_id="codex",
-            root=str(Path(source.path).resolve()),
-            include_globs=("*.jsonl", "*.jsonl.zst"),
-            supports_archives=True,
-        )
+    def _parse_jsonl_line(self, raw: bytes) -> list:
+        ev = parse_record("codex", raw.decode("utf-8-sig"))
+        return [ev] if ev is not None else []
 
 
 class ClaudeCaptureAdapter(BaseCaptureAdapter):
@@ -254,6 +229,8 @@ class ClaudeCaptureAdapter(BaseCaptureAdapter):
     cursor_version = 1
     compatible_cursor_versions = (1,)
     tracks_malformed_counts = True
+    allow_malformed_skip = True
+    watch_ignore_dirs = ("subagents",)
 
     def malformed_warning_message(self, code: str = "invalid_transcript") -> str:
         return "已跳过无法解析的 Claude Code 日志记录。"
@@ -283,37 +260,8 @@ class ClaudeCaptureAdapter(BaseCaptureAdapter):
             )
         return tuple(sessions)
 
-    def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
-        return session.hint
-
-    def read(
-        self,
-        source: AdapterSource,
-        session: SessionRef,
-        checkpoint: Checkpoint | None = None,
-        *,
-        max_bytes: int = 512 * 1024,
-        stop=None,
-        prefix_hash_fn=None,
-    ) -> ReadBatch:
-        return self._read_jsonl_batch(
-            source,
-            session,
-            checkpoint,
-            max_bytes=max_bytes,
-            parse_line=parse_claude_record,
-            allow_malformed_skip=True,
-            stop=stop,
-            prefix_hash_fn=prefix_hash_fn,
-        )
-
-    def watch_spec(self, source: AdapterSource) -> WatchSpec:
-        return WatchSpec(
-            agent_id="claude",
-            root=str(Path(source.path).resolve()),
-            include_globs=("*.jsonl",),
-            ignore_dirs=("subagents",),
-        )
+    def _parse_jsonl_line(self, raw: bytes) -> list:
+        return parse_claude_record(raw)
 
 
 class CursorCaptureAdapter(BaseCaptureAdapter):
@@ -326,6 +274,7 @@ class CursorCaptureAdapter(BaseCaptureAdapter):
     cursor_version = CURSOR_PARSER_VERSION
     compatible_cursor_versions = (1, CURSOR_PARSER_VERSION)
     requires_cwd_for_shared_root = False
+    watch_include_globs = ("*.jsonl", "*.txt")
 
     def is_snapshot_path(self, path: Path) -> bool:
         return path.suffix == ".txt"
@@ -379,8 +328,9 @@ class CursorCaptureAdapter(BaseCaptureAdapter):
             )
         return tuple(sessions)
 
-    def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
-        return session.hint
+    def _parse_jsonl_line(self, raw: bytes) -> list:
+        ev = parse_record("cursor", raw.decode("utf-8-sig"))
+        return [ev] if ev is not None else []
 
     def read(
         self,
@@ -392,17 +342,10 @@ class CursorCaptureAdapter(BaseCaptureAdapter):
         stop=None,
         prefix_hash_fn=None,
     ) -> ReadBatch:
-        path = Path(session.path)
-        if path.suffix == ".txt":
+        if Path(session.path).suffix == ".txt":
             return self._read_text_snapshot(source, session, checkpoint)
-
-        def _parse(raw: bytes) -> list:
-            ev = parse_record("cursor", raw.decode("utf-8-sig"))
-            return [ev] if ev is not None else []
-
-        return self._read_jsonl_batch(
-            source, session, checkpoint, max_bytes=max_bytes, parse_line=_parse, allow_malformed_skip=False,
-            stop=stop, prefix_hash_fn=prefix_hash_fn,
+        return super().read(
+            source, session, checkpoint, max_bytes=max_bytes, stop=stop, prefix_hash_fn=prefix_hash_fn
         )
 
     def _read_text_snapshot(
@@ -458,10 +401,3 @@ class CursorCaptureAdapter(BaseCaptureAdapter):
             cursor={"content_hash": content_hash, "snapshot": True, "finished": True},
         )
         return ReadBatch(events=events, candidate_checkpoint=candidate, has_more=False)
-
-    def watch_spec(self, source: AdapterSource) -> WatchSpec:
-        return WatchSpec(
-            agent_id="cursor",
-            root=str(Path(source.path).resolve()),
-            include_globs=("*.jsonl", "*.txt"),
-        )

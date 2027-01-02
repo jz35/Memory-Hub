@@ -1,7 +1,6 @@
 """Read-only CaptureAdapter backed by a validated declarative version-1 JSONL config."""
 
 import json
-import os
 from pathlib import Path
 
 from ..domain.capabilities import AgentDescriptor
@@ -12,7 +11,6 @@ from ..domain.contracts import (
     ProjectHint,
     ReadBatch,
     SessionRef,
-    WatchSpec,
     stable_event_id,
 )
 from ..domain.declarative_jsonl import (
@@ -20,7 +18,7 @@ from ..domain.declarative_jsonl import (
     extract_jsonl_record,
     validate_declarative_jsonl_config,
 )
-from .jsonl_reader import BaseCaptureAdapter, discover_root_sources, scan_bounded_jsonl
+from .jsonl_reader import BaseCaptureAdapter, discover_root_sources, iter_safe_jsonl_files
 from .legacy_compat import legacy_source_key
 
 
@@ -51,46 +49,17 @@ class DeclarativeJsonlCaptureAdapter(BaseCaptureAdapter):
         )
 
     def enumerate(self, source: AdapterSource) -> tuple[SessionRef, ...]:
-        root = Path(source.path).resolve()
-        if not root.is_dir() or root.is_symlink():
-            return ()
-        sessions: list[SessionRef] = []
-        pending = [root]
-        seen_files = 0
-        while pending:
-            with os.scandir(pending.pop()) as entries:
-                for entry in sorted(entries, key=lambda e: e.name):
-                    path = Path(entry.path)
-                    is_junction = getattr(entry, "is_junction", None)
-                    if (
-                        entry.is_symlink()
-                        or (is_junction is not None and is_junction())
-                        or path.resolve() != path
-                        or not path.is_relative_to(root)
-                    ):
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        pending.append(path)
-                    elif path.suffix == ".jsonl" and entry.is_file(follow_symlinks=False):
-                        seen_files += 1
-                        if seen_files > self.config.max_files:
-                            raise ValueError(f"source exceeds max_files limit ({self.config.max_files})")
-                        sessions.append(
-                            SessionRef(
-                                agent_id=self.config.agent_id,
-                                source_key=legacy_source_key(self.config.agent_id, path),
-                                path=str(path),
-                                physical_path=str(path),
-                                hint=ProjectHint(
-                                    confidence="missing",
-                                    diagnostic="resolved_per_record",
-                                ),
-                            )
-                        )
-        return tuple(sessions)
-
-    def resolve(self, source: AdapterSource, session: SessionRef) -> ProjectHint:
-        return session.hint
+        files = iter_safe_jsonl_files(Path(source.path).resolve(), max_files=self.config.max_files)
+        return tuple(
+            SessionRef(
+                agent_id=self.config.agent_id,
+                source_key=legacy_source_key(self.config.agent_id, path),
+                path=str(path),
+                physical_path=str(path),
+                hint=ProjectHint(confidence="missing", diagnostic="resolved_per_record"),
+            )
+            for path in files
+        )
 
     def read(
         self,
@@ -100,27 +69,17 @@ class DeclarativeJsonlCaptureAdapter(BaseCaptureAdapter):
         *,
         max_bytes: int = 512 * 1024,
     ) -> ReadBatch:
-        path = Path(session.path)
-        root = Path(source.path).resolve()
-        if path.is_symlink() or not path.resolve().is_relative_to(root) or not path.is_file():
-            raise ValueError("declarative JSONL path escaped its root")
-
-        stat = path.stat()
-        identity = f"{stat.st_dev}:{stat.st_ino}"
-        offset = checkpoint.offset if (checkpoint is not None and checkpoint.identity == identity) else 0
-        generation = checkpoint.generation if checkpoint is not None else 0
-        if stat.st_size < offset:
-            offset = 0
-            generation += 1
-
-        events: list[CapturedEvent] = []
-        records, diagnostics, end, prefix_hash_hex, hit_eof = scan_bounded_jsonl(
-            path,
-            offset=offset,
-            record_limit=self.config.max_record_bytes,
-            max_bytes=max_bytes,
-            drain_oversized=False,
+        _path, _root, stat, identity, offset, generation, records, diagnostics, end, prefix_hash_hex, hit_eof = (
+            self._scan_simple_jsonl(
+                source,
+                session,
+                checkpoint,
+                max_bytes=max_bytes,
+                drain_oversized=False,
+                escape_error="declarative JSONL path escaped its root",
+            )
         )
+        events: list[CapturedEvent] = []
         for start, raw in records:
             try:
                 decoded = json.loads(raw.decode("utf-8-sig"))
@@ -170,11 +129,4 @@ class DeclarativeJsonlCaptureAdapter(BaseCaptureAdapter):
             candidate_checkpoint=candidate,
             has_more=(not finished) and (end - offset >= max_bytes),
             diagnostics=tuple(diagnostics),
-        )
-
-    def watch_spec(self, source: AdapterSource) -> WatchSpec:
-        return WatchSpec(
-            agent_id=self.config.agent_id,
-            root=str(Path(source.path).resolve()),
-            include_globs=("*.jsonl",),
         )
