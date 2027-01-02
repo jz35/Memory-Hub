@@ -54,6 +54,7 @@ class Database:
         self.depth = 0
         self.tx_cache = None
         self.after_commit = set()
+        self._pending_fts: list[tuple[str, str, tuple | None]] = []
         self._local_device_id = None
         self._local_device_registered = False
         self._sync_store = None
@@ -111,6 +112,21 @@ class Database:
         if self.tx_cache is not None:
             self.tx_cache.clear()
 
+    def enqueue_fts(self, message_id: str, text: str, meta=None) -> None:
+        self._pending_fts.append((message_id, text, meta))
+
+    def remove_pending_fts(self, message_id: str) -> None:
+        if self._pending_fts:
+            self._pending_fts = [item for item in self._pending_fts if item[0] != message_id]
+
+    def truncate_pending_fts(self, mark: int) -> None:
+        del self._pending_fts[mark:]
+
+    def flush_pending_fts(self) -> None:
+        if self._pending_fts and self.owner is not None:
+            items, self._pending_fts = self._pending_fts, []
+            self.owner.messages._flush_fts_batch(items)
+
     @contextmanager
     def transaction(self):
         with self.lock:
@@ -122,9 +138,11 @@ class Database:
             try:
                 yield
                 if outer:
+                    self.flush_pending_fts()
                     self.db.execute("COMMIT")
             except BaseException:
                 if outer:
+                    self._pending_fts.clear()
                     # The cached identity survives a rollback, but its first
                     # device registration may have been rolled back with it.
                     self._local_device_registered = False

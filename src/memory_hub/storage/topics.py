@@ -247,9 +247,16 @@ class Topics:
             self._assign(project_id, mid, role=role, text=text, session_id=session_id)
 
     def _active_topic_terms(self, project_id):
+        tx = self.store.tx_cache
+        if tx is not None:
+            tx_active = tx.get("topics_active")
+            if tx_active is not None and project_id in tx_active:
+                return tx_active[project_id]
         data_ver = self.store.db.execute("PRAGMA data_version").fetchone()[0]
         cached = self._matcher_cache.get(project_id)
         if cached is not None and cached[0] == data_ver:
+            if tx is not None:
+                tx.setdefault("topics_active", {})[project_id] = cached[1]
             return cached[1]
         rows = self.store.db.execute(
             "SELECT id,name,aliases FROM topics WHERE project_id=? AND state!='archived' "
@@ -263,6 +270,8 @@ class Topics:
                 if term:
                     flat_terms.append((term.lower(), tid))
         self._matcher_cache[project_id] = (data_ver, flat_terms)
+        if tx is not None:
+            tx.setdefault("topics_active", {})[project_id] = flat_terms
         return flat_terms
 
     def _assign(self, project_id, mid, *, role=None, text=None, session_id=None):
